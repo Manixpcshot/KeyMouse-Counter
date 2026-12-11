@@ -1,13 +1,41 @@
 #include "app.h"
+#include "icon_app.h"
+#include "icon_nav.h"
 #include <wtypes.h>
 #include <gdiplus.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
 #include <ctime>
 
 using namespace Gdiplus;
+
+// generated icon artwork (loaded once, lives for the whole process)
+static Bitmap* g_navImg[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+static Bitmap* g_titleIcon = nullptr;
+
+static Bitmap* LoadPng(const unsigned char* data, size_t len) {
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!hg) return nullptr;
+    void* p = GlobalLock(hg);
+    if (!p) { GlobalFree(hg); return nullptr; }
+    memcpy(p, data, len);
+    GlobalUnlock(hg);
+    IStream* stm = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(hg, FALSE, &stm))) { GlobalFree(hg); return nullptr; }
+    Bitmap* b = Bitmap::FromStream(stm);
+    if (!b || b->GetLastStatus() != Ok) {
+        if (b) delete b;
+        stm->Release();
+        GlobalFree(hg);
+        return nullptr;
+    }
+    // stm/hg intentionally leak: GDI+ may read from the stream later
+    return b;
+}
 
 static const int TITLE_H = 50;
 static const int SIDE_W = 220;
@@ -70,6 +98,7 @@ static float g_titleHover[3] = {0};
 static float g_btnHover[2] = {0};
 static float g_resetAnim = 0.0f;
 static float g_hudTogAnim = 0.0f;
+static bool g_mouseMoved = false; // set on WM_MOUSEMOVE, consumed by UiTick
 
 struct Hot { RECT r; int id; };
 static std::vector<Hot> g_hots;
@@ -85,14 +114,22 @@ enum {
     H_OV_BG0, H_OV_BG1, H_OV_BG2,
     H_SLIDER_HUE, H_SLIDER_VAL, H_SLIDER_SCALE, H_SLIDER_KOP, H_SLIDER_BOP,
     H_OV_SWATCH_BASE = 200,
+    H_THEME_SW_BASE = 300, // 300..305 = Settings theme swatches
     H_OV_KEY_BASE = 1000
 };
 
 // ================= math & color helpers =================
 static float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 static float LerpF(float a, float b, float t) { return a + (b - a) * t; }
+// Eases `cur` toward `target` and records the motion so UiTick can decide
+// whether the frame actually changed (repaint) or the UI is idle (skip).
+static float g_motion = 0.0f;
 static float ExpEase(float cur, float target, float speed, float dt) {
-    return cur + (target - cur) * (1.0f - expf(-speed * dt));
+    float nv = cur + (target - cur) * (1.0f - expf(-speed * dt));
+    float d = nv - cur;
+    if (d < 0.0f) d = -d;
+    if (d > 0.0004f) g_motion += d;
+    return nv;
 }
 static float EaseOutCubic(float t) {
     t = Clamp01(t);
@@ -250,38 +287,193 @@ static Theme MakeLight() {
     return l;
 }
 
+// ---- extra color themes (all dark-style) ----
+static Theme MakeOcean() {
+    Theme d = MakeDark();
+    d.bg            = Color(255, 8, 17, 26);
+    d.bgGlow1       = Color(30, 100, 200, 250);
+    d.bgGlow2       = Color(18, 150, 160, 130);
+    d.sidebar       = Color(255, 11, 22, 34);
+    d.card          = Color(255, 14, 28, 42);
+    d.border        = Color(255, 30, 52, 74);
+    d.text          = Color(255, 232, 244, 252);
+    d.muted         = Color(255, 130, 158, 184);
+    d.accent        = Color(255, 56, 189, 248);
+    d.accent2       = Color(255, 45, 212, 191);
+    d.accentSoft    = Color(38, 56, 189, 248);
+    d.danger        = Color(255, 251, 113, 133);
+    d.cap           = Color(255, 19, 36, 52);
+    d.capLip        = Color(255, 11, 22, 34);
+    d.capBorder     = Color(255, 40, 66, 92);
+    d.hover         = Color(255, 21, 40, 58);
+    d.trackOff      = Color(255, 42, 66, 90);
+    d.kb1           = Color(255, 56, 189, 248);
+    d.kb2           = Color(255, 34, 211, 238);
+    d.ms1           = Color(255, 16, 185, 129);
+    d.ms2           = Color(255, 45, 212, 191);
+    d.wh1           = Color(255, 59, 130, 246);
+    d.wh2           = Color(255, 139, 92, 246);
+    d.dt1           = Color(255, 250, 204, 21);
+    d.dt2           = Color(255, 245, 158, 11);
+    d.green         = Color(255, 52, 211, 153);
+    return d;
+}
+
+static Theme MakeViolet() {
+    Theme d = MakeDark();
+    d.bg            = Color(255, 15, 10, 26);
+    d.bgGlow1       = Color(38, 90, 220, 255);
+    d.bgGlow2       = Color(160, 60, 220, 255);
+    d.sidebar       = Color(255, 21, 14, 37);
+    d.card          = Color(255, 28, 20, 48);
+    d.border        = Color(255, 50, 38, 82);
+    d.text          = Color(255, 242, 238, 252);
+    d.muted         = Color(255, 152, 144, 180);
+    d.accent        = Color(255, 168, 85, 247);
+    d.accent2       = Color(255, 236, 72, 153);
+    d.accentSoft    = Color(44, 168, 85, 247);
+    d.danger        = Color(255, 251, 113, 133);
+    d.cap           = Color(255, 38, 27, 62);
+    d.capLip        = Color(255, 21, 14, 37);
+    d.capBorder     = Color(255, 66, 50, 104);
+    d.hover         = Color(255, 38, 28, 62);
+    d.trackOff      = Color(255, 62, 50, 94);
+    d.kb1           = Color(255, 139, 92, 246);
+    d.kb2           = Color(255, 236, 72, 153);
+    d.ms1           = Color(255, 16, 185, 129);
+    d.ms2           = Color(255, 45, 212, 191);
+    d.wh1           = Color(255, 99, 102, 241);
+    d.wh2           = Color(255, 217, 70, 239);
+    d.dt1           = Color(255, 250, 204, 21);
+    d.dt2           = Color(255, 244, 114, 182);
+    d.green         = Color(255, 52, 211, 153);
+    return d;
+}
+
+static Theme MakeForest() {
+    Theme d = MakeDark();
+    d.bg            = Color(255, 8, 20, 15);
+    d.bgGlow1       = Color(24, 160, 120, 200);
+    d.bgGlow2       = Color(90, 200, 80, 160);
+    d.sidebar       = Color(255, 12, 27, 20);
+    d.card          = Color(255, 16, 36, 27);
+    d.border        = Color(255, 30, 60, 46);
+    d.text          = Color(255, 234, 248, 240);
+    d.muted         = Color(255, 132, 168, 152);
+    d.accent        = Color(255, 52, 211, 153);
+    d.accent2       = Color(255, 163, 230, 53);
+    d.accentSoft    = Color(38, 52, 211, 153);
+    d.danger        = Color(255, 251, 113, 133);
+    d.cap           = Color(255, 21, 44, 33);
+    d.capLip        = Color(255, 12, 27, 20);
+    d.capBorder     = Color(255, 42, 76, 58);
+    d.hover         = Color(255, 23, 48, 36);
+    d.trackOff      = Color(255, 44, 72, 58);
+    d.kb1           = Color(255, 52, 211, 153);
+    d.kb2           = Color(255, 74, 222, 128);
+    d.ms1           = Color(255, 16, 185, 129);
+    d.ms2           = Color(255, 74, 222, 128);
+    d.wh1           = Color(255, 16, 185, 129);
+    d.wh2           = Color(255, 163, 230, 53);
+    d.dt1           = Color(255, 250, 204, 21);
+    d.dt2           = Color(255, 132, 204, 22);
+    d.green         = Color(255, 74, 222, 128);
+    return d;
+}
+
+static Theme MakeRose() {
+    Theme d = MakeDark();
+    d.bg            = Color(255, 24, 11, 17);
+    d.bgGlow1       = Color(220, 70, 110, 220);
+    d.bgGlow2       = Color(250, 140, 80, 140);
+    d.sidebar       = Color(255, 32, 15, 23);
+    d.card          = Color(255, 44, 20, 30);
+    d.border        = Color(255, 74, 36, 50);
+    d.text          = Color(255, 252, 238, 242);
+    d.muted         = Color(255, 184, 146, 158);
+    d.accent        = Color(255, 251, 113, 133);
+    d.accent2       = Color(255, 251, 191, 36);
+    d.accentSoft    = Color(46, 251, 113, 133);
+    d.danger        = Color(255, 248, 113, 113);
+    d.cap           = Color(255, 56, 27, 38);
+    d.capLip        = Color(255, 32, 15, 23);
+    d.capBorder     = Color(255, 92, 48, 64);
+    d.hover         = Color(255, 54, 26, 38);
+    d.trackOff      = Color(255, 84, 50, 64);
+    d.kb1           = Color(255, 244, 63, 94);
+    d.kb2           = Color(255, 251, 146, 60);
+    d.ms1           = Color(255, 244, 63, 94);
+    d.ms2           = Color(255, 251, 113, 133);
+    d.wh1           = Color(255, 217, 70, 239);
+    d.wh2           = Color(255, 244, 63, 94);
+    d.dt1           = Color(255, 251, 191, 36);
+    d.dt2           = Color(255, 249, 115, 22);
+    d.green         = Color(255, 52, 211, 153);
+    return d;
+}
+
+// 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose
+static const Theme* Palettes() {
+    static Theme p[6] = {MakeDark(), MakeLight(), MakeOcean(), MakeViolet(),
+                         MakeForest(), MakeRose()};
+    return p;
+}
+static const Theme& Palette(int i) {
+    if (i < 0 || i > 5) i = 0;
+    return Palettes()[i];
+}
+
+static Theme LerpTheme(const Theme& a, const Theme& b, float t) {
+    Theme o;
+    o.bg            = LerpColor(a.bg, b.bg, t);
+    o.bgGlow1       = LerpColor(a.bgGlow1, b.bgGlow1, t);
+    o.bgGlow2       = LerpColor(a.bgGlow2, b.bgGlow2, t);
+    o.sidebar       = LerpColor(a.sidebar, b.sidebar, t);
+    o.card          = LerpColor(a.card, b.card, t);
+    o.cardHighlight = LerpColor(a.cardHighlight, b.cardHighlight, t);
+    o.shadow        = LerpColor(a.shadow, b.shadow, t);
+    o.border        = LerpColor(a.border, b.border, t);
+    o.text          = LerpColor(a.text, b.text, t);
+    o.muted         = LerpColor(a.muted, b.muted, t);
+    o.accent        = LerpColor(a.accent, b.accent, t);
+    o.accent2       = LerpColor(a.accent2, b.accent2, t);
+    o.accentSoft    = LerpColor(a.accentSoft, b.accentSoft, t);
+    o.danger        = LerpColor(a.danger, b.danger, t);
+    o.cap           = LerpColor(a.cap, b.cap, t);
+    o.capLip        = LerpColor(a.capLip, b.capLip, t);
+    o.capBorder     = LerpColor(a.capBorder, b.capBorder, t);
+    o.hover         = LerpColor(a.hover, b.hover, t);
+    o.trackOff      = LerpColor(a.trackOff, b.trackOff, t);
+    o.kb1           = LerpColor(a.kb1, b.kb1, t);
+    o.kb2           = LerpColor(a.kb2, b.kb2, t);
+    o.ms1           = LerpColor(a.ms1, b.ms1, t);
+    o.ms2           = LerpColor(a.ms2, b.ms2, t);
+    o.wh1           = LerpColor(a.wh1, b.wh1, t);
+    o.wh2           = LerpColor(a.wh2, b.wh2, t);
+    o.dt1           = LerpColor(a.dt1, b.dt1, t);
+    o.dt2           = LerpColor(a.dt2, b.dt2, t);
+    o.green         = LerpColor(a.green, b.green, t);
+    return o;
+}
+
+// animated transition state
+static Theme g_thFrom, g_thTo;
+static float g_themeAnim = 1.0f;
+
 static void UpdateTheme() {
-    static Theme D = MakeDark();
-    static Theme L = MakeLight();
-    float t = g_darkAnim;
-    T.bg            = LerpColor(L.bg, D.bg, t);
-    T.bgGlow1       = LerpColor(L.bgGlow1, D.bgGlow1, t);
-    T.bgGlow2       = LerpColor(L.bgGlow2, D.bgGlow2, t);
-    T.sidebar       = LerpColor(L.sidebar, D.sidebar, t);
-    T.card          = LerpColor(L.card, D.card, t);
-    T.cardHighlight = LerpColor(L.cardHighlight, D.cardHighlight, t);
-    T.shadow        = LerpColor(L.shadow, D.shadow, t);
-    T.border        = LerpColor(L.border, D.border, t);
-    T.text          = LerpColor(L.text, D.text, t);
-    T.muted         = LerpColor(L.muted, D.muted, t);
-    T.accent        = LerpColor(L.accent, D.accent, t);
-    T.accent2       = LerpColor(L.accent2, D.accent2, t);
-    T.accentSoft    = LerpColor(L.accentSoft, D.accentSoft, t);
-    T.danger        = LerpColor(L.danger, D.danger, t);
-    T.cap           = LerpColor(L.cap, D.cap, t);
-    T.capLip        = LerpColor(L.capLip, D.capLip, t);
-    T.capBorder     = LerpColor(L.capBorder, D.capBorder, t);
-    T.hover         = LerpColor(L.hover, D.hover, t);
-    T.trackOff      = LerpColor(L.trackOff, D.trackOff, t);
-    T.kb1           = LerpColor(L.kb1, D.kb1, t);
-    T.kb2           = LerpColor(L.kb2, D.kb2, t);
-    T.ms1           = LerpColor(L.ms1, D.ms1, t);
-    T.ms2           = LerpColor(L.ms2, D.ms2, t);
-    T.wh1           = LerpColor(L.wh1, D.wh1, t);
-    T.wh2           = LerpColor(L.wh2, D.wh2, t);
-    T.dt1           = LerpColor(L.dt1, D.dt1, t);
-    T.dt2           = LerpColor(L.dt2, D.dt2, t);
-    T.green         = LerpColor(L.green, D.green, t);
+    T = LerpTheme(g_thFrom, g_thTo, Clamp01(g_themeAnim));
+}
+
+// switch the palette with a smooth cross-fade (persisted)
+static void SetTheme(int idx) {
+    if (idx < 0 || idx > 5) return;
+    if (idx == g_settings.theme) return;
+    g_thFrom = T;          // fade from whatever is on screen right now
+    g_thTo = Palette(idx);
+    g_themeAnim = 0.0f;
+    g_settings.theme = idx;
+    g_dirty = true;
+    SaveAll();
 }
 
 // ================= fonts =================
@@ -304,8 +496,10 @@ void UiInit() {
     fBadge   = new Font(g_fam, 9.0f, FontStyleBold);
     fKeyMini = new Font(g_fam, 8.8f, FontStyleBold);
 
-    g_darkAnim = g_settings.dark ? 1.0f : 0.0f;
-    g_togAnim[0] = g_settings.dark ? 1.0f : 0.0f;
+    g_thFrom = g_thTo = Palette(g_settings.theme);
+    g_themeAnim = 1.0f;
+    g_darkAnim = (g_settings.theme == 1) ? 0.0f : 1.0f;
+    g_togAnim[0] = 0.0f; // row 0 is the theme swatch row (no toggle)
     g_togAnim[1] = g_settings.autostart ? 1.0f : 0.0f;
     g_togAnim[2] = g_settings.startMinimized ? 1.0f : 0.0f;
     g_togAnim[3] = g_settings.closeToTray ? 1.0f : 0.0f;
@@ -316,6 +510,14 @@ void UiInit() {
     g_navPillY = (REAL)(TITLE_H + 16);
     SyncHueShadeFromTarget();
     UpdateTheme();
+
+    // generated icon artwork
+    g_titleIcon = LoadPng(kmc_app_icon_png, kmc_app_icon_png_len);
+    const unsigned char* navs[6] = {kmc_nav0_png, kmc_nav1_png, kmc_nav2_png,
+                                    kmc_nav3_png, kmc_nav4_png, kmc_nav5_png};
+    const size_t navl[6] = {kmc_nav0_png_len, kmc_nav1_png_len, kmc_nav2_png_len,
+                            kmc_nav3_png_len, kmc_nav4_png_len, kmc_nav5_png_len};
+    for (int i = 0; i < 6; i++) g_navImg[i] = LoadPng(navs[i], navl[i]);
 }
 
 void UiOnShow() {
@@ -341,7 +543,9 @@ void UiNotifyActivity(int kind, int code) {
         g_cardPulse[2] = 1.0f;
         g_sparkCurSec += 0.4f;
     } else if (kind == ACT_MOVE) {
-        g_cardPulse[3] = std::max(g_cardPulse[3], 0.65f);
+        // only the dashboard has a "movement" visual — don't wake the UI
+        // from other tabs just because the mouse is moving elsewhere
+        if (g_tab == 0) g_cardPulse[3] = std::max(g_cardPulse[3], 0.65f);
     }
 }
 
@@ -349,11 +553,26 @@ static bool Hover(const RectF& r) {
     return g_mouseIn && g_mouse.x >= r.X && g_mouse.x < r.X + r.Width && g_mouse.y >= r.Y && g_mouse.y < r.Y + r.Height;
 }
 
-void UiTick(float dt) {
+bool UiTick(float dt) {
+    g_motion = 0.0f;
     g_time += dt;
+
+    // remember test/reset state transitions so a single frame of change is
+    // never missed by the idle detection
+    static int prevTest = -1;
+    int testNow = (g_clickTest.state != 0 ? 1 : 0) | (g_typeTest.state != 0 ? 2 : 0);
+    if (prevTest != -1 && testNow != prevTest) g_motion += 1.0f;
+    prevTest = testNow;
+    if (g_tab == 3 && (testNow & 1) && g_clickTest.state == 1) g_motion += dt * 8.0f;
+    if (g_tab == 3 && (testNow & 2) && g_typeTest.state == 1) g_motion += dt * 8.0f;
+
     TrackerTestTick(dt);
-    g_darkAnim = ExpEase(g_darkAnim, g_settings.dark ? 1.0f : 0.0f, 10.0f, dt);
-    g_pageAnim = std::min(1.0f, g_pageAnim + dt * 4.2f);
+    g_themeAnim = ExpEase(g_themeAnim, 1.0f, 9.0f, dt);
+    g_darkAnim = ExpEase(g_darkAnim, (g_settings.theme == 1) ? 0.0f : 1.0f, 10.0f, dt);
+    if (g_pageAnim < 1.0f) {
+        g_pageAnim = std::min(1.0f, g_pageAnim + dt * 4.2f);
+        g_motion += dt * 4.2f;
+    }
     g_scopeAnim = ExpEase(g_scopeAnim, g_scope ? 1.0f : 0.0f, 14.0f, dt);
     g_ovBgAnim = ExpEase(g_ovBgAnim, (float)g_settings.overlayBgMode, 14.0f, dt);
     g_navPillY = ExpEase(g_navPillY, (float)(TITLE_H + 16 + g_tab * 52), 16.0f, dt);
@@ -367,10 +586,15 @@ void UiTick(float dt) {
         else ++it;
     }
 
-    g_dispKeys   = g_dispKeys   + ((double)g_session.keys     - g_dispKeys)   * (1.0 - exp(-18.0 * dt));
-    g_dispClicks = g_dispClicks + ((double)g_session.clicks   - g_dispClicks) * (1.0 - exp(-18.0 * dt));
-    g_dispWheel  = g_dispWheel  + ((double)g_session.wheel    - g_dispWheel)  * (1.0 - exp(-18.0 * dt));
-    g_dispDist   = g_dispDist   + ((double)g_session.distance - g_dispDist)   * (1.0 - exp(-14.0 * dt));
+    double b;
+    b = g_dispKeys;   g_dispKeys   += ((double)g_session.keys     - g_dispKeys)   * (1.0 - exp(-18.0 * dt));
+    if (g_dispKeys - b > 0.0005 || b - g_dispKeys > 0.0005) g_motion += 1.0f;
+    b = g_dispClicks; g_dispClicks += ((double)g_session.clicks   - g_dispClicks) * (1.0 - exp(-18.0 * dt));
+    if (g_dispClicks - b > 0.0005 || b - g_dispClicks > 0.0005) g_motion += 1.0f;
+    b = g_dispWheel;  g_dispWheel  += ((double)g_session.wheel    - g_dispWheel)  * (1.0 - exp(-18.0 * dt));
+    if (g_dispWheel - b > 0.0005 || b - g_dispWheel > 0.0005) g_motion += 1.0f;
+    b = g_dispDist;   g_dispDist   += ((double)g_session.distance - g_dispDist)   * (1.0 - exp(-14.0 * dt));
+    if ((g_dispDist - b > 0.0005 || b - g_dispDist > 0.0005) && g_tab <= 1) g_motion += 1.0f;
 
     g_sparkTick += dt;
     while (g_sparkTick >= 1.0f) {
@@ -386,7 +610,7 @@ void UiTick(float dt) {
     if (g_scrollTarget > g_maxScroll) g_scrollTarget = g_maxScroll;
     g_scroll = ExpEase(g_scroll, g_scrollTarget, 18.0f, dt);
 
-    bool tvals[5] = {g_settings.dark, g_settings.autostart, g_settings.startMinimized,
+    bool tvals[5] = {false, g_settings.autostart, g_settings.startMinimized,
                      g_settings.closeToTray, g_settings.updateAuto};
     for (int i = 0; i < 5; i++) g_togAnim[i] = ExpEase(g_togAnim[i], tvals[i] ? 1.0f : 0.0f, 16.0f, dt);
     g_ovTogEnable = ExpEase(g_ovTogEnable, g_settings.overlayEnabled ? 1.0f : 0.0f, 16.0f, dt);
@@ -394,6 +618,7 @@ void UiTick(float dt) {
     g_hudTogAnim  = ExpEase(g_hudTogAnim, g_settings.hudEnabled ? 1.0f : 0.0f, 16.0f, dt);
 
     if (g_resetArmed && GetTickCount() - g_resetArmTick > 3000) g_resetArmed = false;
+    if (g_resetArmed && g_tab == 5) g_motion += dt * 20.0f; // progress bar animates
     g_resetAnim = ExpEase(g_resetAnim, g_resetArmed ? 1.0f : 0.0f, 14.0f, dt);
 
     for (int i = 0; i < 6; i++) {
@@ -462,6 +687,13 @@ void UiTick(float dt) {
         float tgt = mmx > 0 ? (float)n / (float)mmx : 0.0f;
         g_mouseBarAnim[id] = ExpEase(g_mouseBarAnim[id], tgt, 12.0f, dt);
     }
+
+    // pointer moved over the window: hover/tooltip/slider visuals may change
+    if (g_mouseMoved) {
+        g_motion += 1.0f;
+        g_mouseMoved = false;
+    }
+    return g_motion > 0.004f;
 }
 
 // ================= drawing primitives =================
@@ -561,7 +793,29 @@ static void DrawClose(Graphics* g, const RectF& r, const Color& c) {
     g->DrawLine(&pen, PointF(r.X + r.Width * 0.67f, r.Y + r.Height * 0.33f), PointF(r.X + r.Width * 0.33f, r.Y + r.Height * 0.67f));
 }
 
+// Generated PNG glyph, tinted to the theme color via a color matrix.
+// Falls back to the vector icon when the artwork is unavailable.
+static bool DrawNavImage(Graphics* g, int idx, const RectF& r, const Color& c) {
+    Bitmap* img = (idx >= 0 && idx < 6) ? g_navImg[idx] : nullptr;
+    if (!img) return false;
+    ImageAttributes ia;
+    float tr = c.GetR() / 255.0f, tg = c.GetG() / 255.0f, tb = c.GetB() / 255.0f;
+    ColorMatrix cm = {
+        {{tr, 0, 0, 0, 0},
+         {0, tg, 0, 0, 0},
+         {0, 0, tb, 0, 0},
+         {0, 0, 0, 1, 0},
+         {0, 0, 0, 0, 1}}
+    };
+    ia.SetColorMatrix(&cm, ColorMatrixFlagsDefault);
+    g->DrawImage(img, RectF(r.X, r.Y, r.Width, r.Height),
+                 0, 0, (REAL)img->GetWidth(), (REAL)img->GetHeight(),
+                 UnitPixel, &ia);
+    return true;
+}
+
 static void DrawNavIcon(Graphics* g, int idx, const RectF& r, const Color& c) {
+    if (DrawNavImage(g, idx, r, c)) return;
     SolidBrush b(c);
     Pen pen(c, 1.8f);
     pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
@@ -682,14 +936,19 @@ static void DrawToggle(Graphics* g, const RectF& r, float anim) {
 // ================= title bar & sidebar =================
 static void DrawTitleBar(Graphics* g, int W) {
     RectF mark(16, 12, 26, 26);
-    FillRoundGrad(g, mark, 8, T.kb1, T.kb2);
-    DrawTextC(g, L"K", fMark, Color(255, 255, 255, 255), mark);
+    if (g_titleIcon) {
+        g->DrawImage(g_titleIcon, mark, 0, 0,
+                     (REAL)g_titleIcon->GetWidth(), (REAL)g_titleIcon->GetHeight(), UnitPixel);
+    } else {
+        FillRoundGrad(g, mark, 8, T.kb1, T.kb2);
+        DrawTextC(g, L"K", fMark, Color(255, 255, 255, 255), mark);
+    }
     DrawTextC(g, L"KeyMouse Counter", fTitle, T.text, RectF(52, 0, 175, (REAL)TITLE_H), 0, true);
 
     RectF livePill(224, 15, 56, 20);
     FillRound(g, livePill, 10, WithAlpha(T.green, 28));
     StrokeRound(g, livePill, 10, WithAlpha(T.green, 75), 1.0f);
-    float breath = 0.55f + 0.45f * sinf(g_time * 3.2f);
+    float breath = 0.55f + 0.45f * sinf(g_time * 1.2f); // slow, calm breathing
     SolidBrush dotB(WithAlpha(T.green, (BYTE)(140 + 115 * breath)));
     g->FillEllipse(&dotB, RectF(livePill.X + 8, livePill.Y + 6.5f, 7, 7));
     DrawTextC(g, L"LIVE", fBadge, T.green, RectF(livePill.X + 16, livePill.Y, 36, livePill.Height));
@@ -720,8 +979,8 @@ static void DrawSidebar(Graphics* g, int H) {
     g->DrawLine(&pen, PointF(SIDE_W - 0.5f, (REAL)TITLE_H), PointF(SIDE_W - 0.5f, (REAL)H));
 
     RectF pill(12, g_navPillY, SIDE_W - 24, 44);
-    FillRoundGrad(g, pill, 12, WithAlpha(T.accent, 40), WithAlpha(T.accent2, 22));
-    StrokeRound(g, pill, 12, WithAlpha(T.accent, 75), 1.0f);
+    FillRoundGrad(g, pill, 12, WithAlpha(T.accent, 62), WithAlpha(T.accent2, 34));
+    StrokeRound(g, pill, 12, WithAlpha(T.accent, 110), 1.1f);
     FillRoundGrad(g, RectF(pill.X + 4, pill.Y + 10, 3.5f, 24), 2, T.kb1, T.kb2, true);
 
     const wchar_t* names[6] = {L"Dashboard", L"Details", L"History", L"Lab", L"2D Overlay", L"Settings"};
@@ -748,7 +1007,7 @@ static void DrawSidebar(Graphics* g, int H) {
     RectF statusCard(14, (REAL)(H - 116), SIDE_W - 28, 86);
     FillRound(g, statusCard, 14, T.bg);
     StrokeRound(g, statusCard, 14, T.border);
-    float breath = 0.5f + 0.5f * sinf(g_time * 3.0f);
+    float breath = 0.5f + 0.5f * sinf(g_time * 1.0f);
     SolidBrush gbGlow(WithAlpha(T.green, (BYTE)(35 + 35 * breath)));
     g->FillEllipse(&gbGlow, RectF(statusCard.X + 11, statusCard.Y + 13, 14, 14));
     SolidBrush gb(T.green);
@@ -1790,7 +2049,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
 
     struct Row { const wchar_t* t; const wchar_t* d; int id; };
     Row rows[] = {
-        {L"Dark mode", L"Smoothly switch between dark and light appearance", H_TOG_DARK},
+        {L"Theme", L"Dark, light and four color accents", 0},
         {L"Start with Windows", L"Launch automatically when you sign in", H_TOG_AUTO},
         {L"Start minimized", L"Start silently in the system tray", H_TOG_STARTMIN},
         {L"Close to tray", L"Closing the window keeps counting in the background", H_TOG_CLOSETRAY},
@@ -1805,10 +2064,44 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     for (int i = 0; i < 5; i++) {
         RectF row(card.X + 8, card.Y + 8 + i * 68, card.Width - 16, 66);
         if (g_rowHover[i] > 0.01f) FillRound(g, row, 12, WithAlpha(T.hover, (BYTE)(190 * g_rowHover[i])));
-        DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, row.Width - 90, 22), 0, true);
-        DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, row.Width - 90, 20), 0, true);
-        RectF tog(row.X + row.Width - 64, row.Y + 20, 48, 26);
-        DrawToggle(g, tog, g_togAnim[i]);
+
+        if (i == 0) {
+            // theme swatch picker (6 palettes)
+            const REAL d = 26, gap = 10;
+            REAL total = 6 * d + 5 * gap;
+            REAL sx = row.X + row.Width - 14 - total;
+            REAL sy = row.Y + (row.Height - d) * 0.5f;
+            REAL tw = sx - row.X - 28;
+            DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, tw, 22), 0, true);
+            DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, tw, 20), 0, true);
+            for (int s = 0; s < 6; s++) {
+                RectF sw(sx + s * (d + gap), sy, d, d);
+                const Theme& p = Palette(s);
+                if (g_settings.theme == s) {
+                    Pen sel(T.text, 1.8f);
+                    g->DrawEllipse(&sel, RectF(sw.X - 3.5f, sw.Y - 3.5f, d + 7, d + 7));
+                }
+                {
+                    SolidBrush bgB(p.bg);
+                    g->FillEllipse(&bgB, sw);
+                }
+                {
+                    Pen ring(p.accent, 1.6f);
+                    g->DrawEllipse(&ring, sw);
+                }
+                {
+                    SolidBrush acB(p.accent);
+                    REAL idd = 10;
+                    g->FillEllipse(&acB, RectF(sw.X + (d - idd) * 0.5f, sw.Y + (d - idd) * 0.5f, idd, idd));
+                }
+                AddHot(sw, H_THEME_SW_BASE + s);
+            }
+        } else {
+            DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, row.Width - 90, 22), 0, true);
+            DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, row.Width - 90, 20), 0, true);
+            RectF tog(row.X + row.Width - 64, row.Y + 20, 48, 26);
+            DrawToggle(g, tog, g_togAnim[i]);
+        }
         AddHot(row, rows[i].id);
         if (i < 4) {
             Pen pen(T.border, 1.f);
@@ -1837,9 +2130,9 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     }
     AddHot(b1, H_RESET);
 
-    FillRound(g, b2, 12, LerpColor(T.cap, T.hover, g_btnHover[1]));
-    StrokeRound(g, b2, 12, LerpColor(T.capBorder, T.accent, g_btnHover[1] * 0.5f));
-    DrawTextC(g, L"Open data folder", fBtn, T.text, b2);
+    FillRound(g, b2, 12, LerpColor(WithAlpha(T.accent, 30), WithAlpha(T.accent, 64), g_btnHover[1]));
+    StrokeRound(g, b2, 12, WithAlpha(T.accent, (BYTE)(90 + 80 * g_btnHover[1])), 1.2f);
+    DrawTextC(g, L"Open data folder", fBtn, LerpColor(T.accent, T.text, g_btnHover[1] * 0.4f), b2);
     AddHot(b2, H_OPENFOLDER);
 
     DrawTextC(g, L"Data file (persists across updates): " + DataDir() + L"\\data.json", fSmall, T.muted, RectF(area.X + 28, by + 62, area.Width - 56, 18), 0, true);
@@ -1955,8 +2248,11 @@ void UiMouseMove(POINT pt, bool inWindow) {
         GetCursorPos(&c);
         SetWindowPos(g_hwnd, nullptr, g_dragWin.x + (c.x - g_dragCur.x), g_dragWin.y + (c.y - g_dragCur.y),
                      0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    } else if (inWindow) {
+        // no direct repaint here anymore — UiTick notices the motion and the
+        // adaptive painter decides the frame rate (much cheaper while idle)
+        g_mouseMoved = true;
     }
-    InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
 void UiMouseDown(POINT pt) {
@@ -1989,6 +2285,11 @@ void UiMouseDown(POINT pt) {
                 InvalidateRect(g_hwnd, nullptr, FALSE);
                 return;
             }
+            if (id >= H_THEME_SW_BASE && id < H_THEME_SW_BASE + 6) {
+                SetTheme(id - H_THEME_SW_BASE);
+                InvalidateRect(g_hwnd, nullptr, FALSE);
+                return;
+            }
             switch (id) {
                 case H_NAV0: case H_NAV1: case H_NAV2:
                 case H_NAV3: case H_NAV4: case H_NAV5: {
@@ -2011,8 +2312,7 @@ void UiMouseDown(POINT pt) {
                     SaveAll();
                     break;
                 case H_THEME:
-                case H_TOG_DARK:
-                    g_settings.dark = !g_settings.dark; g_dirty = true; SaveAll(); break;
+                    SetTheme((g_settings.theme + 1) % 6); break;
                 case H_MIN:
                     ShowWindow(g_hwnd, SW_HIDE); break;
                 case H_CLOSE:
