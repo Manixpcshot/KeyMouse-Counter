@@ -134,10 +134,25 @@ void HudSyncSettings() {
 }
 
 void HudTick(float) {
-    if (g_settings.hudEnabled && g_hudHwnd) {
-        g_hudDirty = true;
-        HudRender(); // live values change every tick
+    if (!(g_settings.hudEnabled && g_hudHwnd)) return;
+    // re-render only when something visible changed (or every ~300ms so the
+    // LIVE glow keeps breathing) instead of on every single tick
+    static long long lastSig[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    static DWORD lastRender = 0;
+    long long sig[8] = {
+        g_session.keys, g_session.clicks, g_session.wheel, g_session.distance,
+        g_records.bestCps, g_records.bestClicks10s, g_records.bestApm,
+        (long long)(TrackerLiveCps() * 10.0) * 1000 + (long long)(TrackerLiveKps() * 10.0)
+    };
+    bool changed = false;
+    for (int i = 0; i < 8; i++) {
+        if (sig[i] != lastSig[i]) { lastSig[i] = sig[i]; changed = true; }
     }
+    DWORD now = GetTickCount();
+    if (!changed && now - lastRender < 300) return;
+    lastRender = now;
+    g_hudDirty = true;
+    HudRender();
 }
 
 // ================= surface =================

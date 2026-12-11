@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.4"
+#define KMC_VERSION L"1.5"
 
 // updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
@@ -26,7 +26,7 @@
 
 // ---------------- settings & stats ----------------
 struct Settings {
-    bool dark = true;
+    int theme = 0; // 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose
     bool autostart = false;
     bool startMinimized = false;
     bool closeToTray = true;
@@ -189,7 +189,7 @@ float OverlayGetKeyAnim(int vk);
 // ---------------- UI ----------------
 void UiInit();
 void UiOnShow();
-void UiTick(float dt);
+bool UiTick(float dt); // returns true when the visuals changed (repaint needed)
 void UiNotifyActivity(int kind, int code);
 void UiPaint(HDC hdc, const RECT& rc);
 void UiMouseMove(POINT pt, bool inWindow);

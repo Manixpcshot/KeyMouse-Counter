@@ -193,7 +193,8 @@ void LoadAll() {
     if (!ps.parse(root) || root.t != Json::OBJ) return;
 
     if (auto* s = Get(root, "settings")) {
-        g_settings.dark = GetB(*s, "dark", true);
+        // theme: new key first, fall back to the legacy dark/light flag
+        g_settings.theme = std::clamp((int)GetLL(*s, "theme", GetB(*s, "dark", true) ? 0 : 1), 0, 5);
         g_settings.autostart = GetB(*s, "autostart", false);
         g_settings.startMinimized = GetB(*s, "startMinimized", false);
         g_settings.closeToTray = GetB(*s, "closeToTray", true);
@@ -282,7 +283,8 @@ void LoadAll() {
 
 void SaveAll() {
     std::ostringstream os;
-    os << "{\n  \"settings\": {\"dark\": " << (g_settings.dark ? "true" : "false")
+    os << "{\n  \"settings\": {\"dark\": " << ((g_settings.theme != 1) ? "true" : "false")
+       << ", \"theme\": " << g_settings.theme
        << ", \"autostart\": " << (g_settings.autostart ? "true" : "false")
        << ", \"startMinimized\": " << (g_settings.startMinimized ? "true" : "false")
        << ", \"closeToTray\": " << (g_settings.closeToTray ? "true" : "false")
