@@ -344,6 +344,7 @@ void LoadAll() {
         g_settings.overlayBgMode = std::clamp((int)GetLL(*ov, "bgMode", 0), 0, 2);
         g_settings.overlayBgOpacity = std::clamp((float)GetD(*ov, "bgOpacity", 0.48), 0.05f, 1.0f);
         g_settings.overlayClickThrough = GetB(*ov, "clickThrough", false);
+        g_settings.overlayMouse = GetB(*ov, "mouse", true);
         g_settings.overlayActiveColor = GetColor(*ov, "activeColor", 0xFF6366F1);
         g_settings.overlayKeyColor = GetColor(*ov, "keyColor", 0xFF181D29);
         g_settings.overlayTextColor = GetColor(*ov, "textColor", 0xFFF1F5F9);
@@ -441,7 +442,8 @@ void SaveAll() {
        << ", \"keyOpacity\": " << g_settings.overlayKeyOpacity
        << ", \"bgMode\": " << g_settings.overlayBgMode
        << ", \"bgOpacity\": " << g_settings.overlayBgOpacity
-       << ", \"clickThrough\": " << (g_settings.overlayClickThrough ? "true" : "false") << ",\n"
+       << ", \"clickThrough\": " << (g_settings.overlayClickThrough ? "true" : "false")
+       << ", \"mouse\": " << (g_settings.overlayMouse ? "true" : "false") << ",\n"
        << "    \"activeColor\": \"" << HexColor(g_settings.overlayActiveColor) << "\""
        << ", \"keyColor\": \"" << HexColor(g_settings.overlayKeyColor) << "\""
        << ", \"textColor\": \"" << HexColor(g_settings.overlayTextColor) << "\""
@@ -617,11 +619,37 @@ std::wstring FormatNum(long long v) {
     return out;
 }
 
+// Real effective DPI of the primary monitor (independent of this process's
+// DPI awareness — WH_MOUSE_LL gives physical pixels, so hidpi displays
+// previously inflated the distance by the scale factor, e.g. 1.5x at 150%).
+static double ScreenDpi() {
+    static double dpi = 0.0;
+    if (dpi > 0.0) return dpi;
+    dpi = 96.0;
+    typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, int, UINT*, UINT*);
+    static GetDpiForMonitorFn getDpi = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HMODULE sh = LoadLibraryW(L"shcore.dll");
+        if (sh) getDpi = (GetDpiForMonitorFn)GetProcAddress(sh, "GetDpiForMonitor");
+    }
+    if (getDpi) {
+        HMONITOR mon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        UINT dx = 96, dy = 96;
+        if (SUCCEEDED(getDpi(mon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) && dx >= 48 && dx <= 768)
+            dpi = (double)dx;
+    }
+    return dpi;
+}
+
 std::wstring FormatDistance(long long px) {
-    double m = px / 3780.0; // ~96 dpi
+    double cm = px / 37.7952755906 * (96.0 / ScreenDpi());
+    double m = cm / 100.0;
     wchar_t buf[64];
-    if (m < 1.0) swprintf(buf, 64, L"%.0f cm", px / 37.8);
-    else if (m < 1000.0) swprintf(buf, 64, L"%.0f m", m);
+    if (m < 1.0) swprintf(buf, 64, L"%.0f cm", cm);
+    else if (m < 10.0) swprintf(buf, 64, L"%.2f m", m);
+    else if (m < 1000.0) swprintf(buf, 64, L"%.1f m", m);
     else swprintf(buf, 64, L"%.2f km", m / 1000.0);
     return buf;
 }

@@ -8,6 +8,7 @@ using namespace Gdiplus;
 
 static std::map<int, bool> g_keyDown;
 static std::map<int, float> g_keyAnim;
+static float g_wheelAnim = 0.0f; // scroll / middle-click flash for the mouse panel
 static bool g_overlayDirty = true;
 static bool g_ovDragging = false;
 static POINT g_ovDragCur{0, 0};
@@ -183,8 +184,18 @@ float OverlayGetKeyAnim(int vk) {
     return it == g_keyAnim.end() ? 0.0f : it->second;
 }
 
+void OverlayWheelPulse() {
+    g_wheelAnim = 1.0f;
+    g_overlayDirty = true;
+}
+
 void OverlayTick(float dt) {
     bool animating = false;
+    if (g_wheelAnim > 0.0f) {
+        g_wheelAnim -= dt * 3.0f;
+        if (g_wheelAnim < 0.0f) g_wheelAnim = 0.0f;
+        animating = true;
+    }
     for (auto it = g_keyAnim.begin(); it != g_keyAnim.end(); ) {
         if (OverlayIsKeyDown(it->first)) {
             it->second = 1.0f;
@@ -320,6 +331,70 @@ static void EnsureOverlaySurface(int W, int H) {
     if (g_ovBits) memset(g_ovBits, 0, (size_t)W * (size_t)H * 4);
 }
 
+// Floating mouse visual: left/right buttons + scroll wheel that light up
+// exactly like the keycaps (same palette, glow and press animation).
+static void DrawOverlayMouse(Graphics* g, REAL bx, REAL by, REAL sc,
+                             const Color& baseKey, const Color& actKey,
+                             const Color& lipBase, const Color& brdBase,
+                             float keyOpacity, bool softShadow) {
+    REAL bw = 64.0f * sc, bh = 98.0f * sc;
+    float la = OverlayGetKeyAnim(VK_LBUTTON);
+    float ra = OverlayGetKeyAnim(VK_RBUTTON);
+    float wa = std::max(g_wheelAnim, OverlayGetKeyAnim(VK_MBUTTON));
+
+    if (softShadow)
+        OvFillRound(g, RectF(bx - 0.5f, by + 3.0f * sc, bw + 1.0f, bh + 1.5f * sc),
+                    24.0f * sc, Color((BYTE)(65 * keyOpacity), 0, 0, 0));
+
+    // glow auras while pressed / scrolling
+    if (la > 0.04f)
+        OvFillRound(g, RectF(bx + 1.0f * sc, by + 1.0f * sc, bw / 2 - 4.0f * sc, 42.0f * sc),
+                    12.0f * sc, FromU32(g_settings.overlayActiveColor, (BYTE)(95 * la)));
+    if (ra > 0.04f)
+        OvFillRound(g, RectF(bx + bw / 2 + 4.0f * sc, by + 1.0f * sc, bw / 2 - 4.0f * sc, 42.0f * sc),
+                    12.0f * sc, FromU32(g_settings.overlayActiveColor, (BYTE)(95 * ra)));
+    if (wa > 0.04f)
+        OvFillRound(g, RectF(bx + bw / 2 - 8.5f * sc, by + 4.0f * sc, 17.0f * sc, 36.0f * sc),
+                    8.5f * sc, FromU32(g_settings.overlayActiveColor, (BYTE)(95 * wa)));
+
+    // body with 3D lip
+    OvFillRound(g, RectF(bx, by + 2.2f * sc, bw, bh), 24.0f * sc, lipBase);
+    RectF body(bx, by, bw, bh);
+    OvFillRound(g, body, 24.0f * sc, baseKey);
+    OvStrokeRound(g, body, 24.0f * sc, brdBase, 0.9f);
+
+    // palm rest detail
+    OvFillRound(g, RectF(bx + 8.0f * sc, by + bh - 30.0f * sc, bw - 16.0f * sc, 20.0f * sc),
+                10.0f * sc, DarkenC(baseKey, 0.86f));
+    {
+        SolidBrush dot(LightenC(baseKey, 0.35f));
+        g->FillEllipse(&dot, RectF(bx + bw / 2 - 2.5f * sc, by + bh - 21.0f * sc,
+                                   5.0f * sc, 5.0f * sc));
+    }
+
+    // left / right buttons (shift down while pressed)
+    REAL btnH = 36.0f * sc, btnW = bw / 2 - 10.0f * sc;
+    REAL ls = la * 1.6f * sc, rs = ra * 1.6f * sc;
+    RectF lb(bx + 4.0f * sc, by + 4.0f * sc + ls, btnW, btnH);
+    OvFillRound(g, lb, 10.0f * sc, LerpC(baseKey, actKey, la));
+    OvStrokeRound(g, lb, 10.0f * sc, LerpC(brdBase, LightenC(actKey, 0.45f), la),
+                  la > 0.05f ? 1.35f : 0.9f);
+    RectF rb(bx + bw / 2 + 6.0f * sc, by + 4.0f * sc + rs, btnW, btnH);
+    OvFillRound(g, rb, 10.0f * sc, LerpC(baseKey, actKey, ra));
+    OvStrokeRound(g, rb, 10.0f * sc, LerpC(brdBase, LightenC(actKey, 0.45f), ra),
+                  ra > 0.05f ? 1.35f : 0.9f);
+
+    // scroll wheel between the buttons
+    RectF wh(bx + bw / 2 - 4.5f * sc, by + 8.0f * sc, 9.0f * sc, 28.0f * sc);
+    OvFillRound(g, wh, 4.5f * sc, LerpC(lipBase, actKey, std::clamp(wa, 0.0f, 1.0f)));
+    OvStrokeRound(g, wh, 4.5f * sc, LerpC(brdBase, LightenC(actKey, 0.5f), wa),
+                  wa > 0.05f ? 1.3f : 0.8f);
+    if (wa > 0.05f)
+        OvFillRound(g, RectF(wh.X + 1.5f * sc, wh.Y + wh.Height * 0.45f,
+                             wh.Width - 3.0f * sc, 2.0f * sc),
+                    1.0f * sc, Color((BYTE)(200 * wa), 255, 255, 255));
+}
+
 void OverlayRender() {
     if (!g_overlayHwnd || !g_settings.overlayEnabled) return;
     g_overlayDirty = false;
@@ -354,10 +429,21 @@ void OverlayRender() {
         maxRowW = std::max(maxRowW, w);
     }
 
+    bool showKb = activeRows > 0;
+    bool showMs = g_settings.overlayMouse;
+    REAL kbW = 0.0f, kbH = 0.0f;
+    if (showKb) {
+        kbW = maxRowW + padX * 2.0f;
+        kbH = activeRows * keyH + (activeRows - 1) * gapY + padY * 2.0f + 4.0f * sc;
+    }
+    REAL gapMid = (showKb && showMs) ? 16.0f * sc : 0.0f;
+    REAL msW = showMs ? (64.0f * sc + padX * 2.0f) : 0.0f;
+    REAL msH = showMs ? (98.0f * sc + padY * 2.0f) : 0.0f;
+
     int W = 220, H = 56;
-    if (activeRows > 0) {
-        W = (int)ceilf(maxRowW + padX * 2.0f);
-        H = (int)ceilf(activeRows * keyH + (activeRows - 1) * gapY + padY * 2.0f + 4.0f * sc);
+    if (showKb || showMs) {
+        W = (int)ceilf((showKb ? kbW : 0.0f) + gapMid + (showMs ? msW : 0.0f));
+        H = (int)ceilf(std::max(showKb ? kbH : 0.0f, showMs ? msH : 0.0f));
     }
     W = std::max(W, 120);
     H = std::max(H, 46);
@@ -382,7 +468,7 @@ void OverlayRender() {
         OvStrokeRound(&g, bgR, 14.0f * sc, brd, 1.1f);
     }
 
-    if (activeRows == 0) {
+    if (!showKb && !showMs) {
         FontFamily fam(L"Segoe UI");
         Font f(&fam, 10.5f * sc, FontStyleBold);
         OvFillRound(&g, RectF(4, 4, (REAL)W - 8, (REAL)H - 8), 10, Color(165, 20, 24, 34));
@@ -404,7 +490,8 @@ void OverlayRender() {
         Color lipBase = DarkenC(baseKey, 0.58f);
         Color brdBase = LightenC(baseKey, 0.22f);
 
-        REAL y = padY;
+        REAL y = showKb ? ((H - kbH) * 0.5f + padY) : 0.0f;
+        if (showKb)
         for (int r = 0; r < 6; r++) {
             if (rows[r].empty()) continue;
             REAL x = padX + (maxRowW - rowWidths[r]) * 0.5f;
@@ -448,6 +535,14 @@ void OverlayRender() {
                 x += kw;
             }
             y += keyH + gapY;
+        }
+
+        if (showMs) {
+            DrawOverlayMouse(&g,
+                             showKb ? (kbW + gapMid + padX) : ((W - 64.0f * sc) * 0.5f),
+                             (H - 98.0f * sc) * 0.5f,
+                             sc, baseKey, actKey, lipBase, brdBase,
+                             g_settings.overlayKeyOpacity, g_settings.overlayBgMode == 0);
         }
     }
 
