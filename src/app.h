@@ -15,12 +15,25 @@
 #include <chrono>
 #include <cstdint>
 
+// current app version (keep in sync with the GitHub release tag)
+#define KMC_VERSION L"1.4"
+
+// updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
+#define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
+#define WM_UPDATE_UPTODATE (WM_APP + 3) // manual check, already latest
+#define WM_UPDATE_FAILED   (WM_APP + 4) // wparam=1 => show error to the user
+#define WM_UPDATE_READY    (WM_APP + 5) // download done: replace exe and restart
+
 // ---------------- settings & stats ----------------
 struct Settings {
     bool dark = true;
     bool autostart = false;
     bool startMinimized = false;
     bool closeToTray = true;
+
+    // auto update (GitHub Releases)
+    bool updateAuto = true;
+    std::string updateDismissed; // version tag the user postponed ("v1.4", ...)
 
     // Game HUD (always-on-top live counter for gaming)
     bool hudEnabled = false;
@@ -138,6 +151,12 @@ void HudDestroy();
 void HudSyncSettings();
 void HudTick(float dt);
 void HudRender();
+
+// ---------------- updater (auto update from GitHub Releases) ----------------
+void UpdaterStart();     // background auto-check loop (called once at launch)
+void UpdaterCheckNow();  // manual check from the tray menu
+void UpdaterApplyNow();  // start downloading the pending update (user said yes)
+const std::string& UpdaterPendingTag(); // version tag of the offered update
 
 // ---------------- storage ----------------
 void LoadAll();

@@ -177,6 +177,7 @@ static void TrayMenu() {
     AppendMenuW(m, MF_STRING | (g_settings.overlayEnabled ? MF_CHECKED : 0), 4, L"Show 2D Keyboard Overlay");
     AppendMenuW(m, MF_STRING | (g_settings.hudEnabled ? MF_CHECKED : 0), 5, L"Show Game HUD");
     AppendMenuW(m, MF_STRING, 2, L"Reset statistics");
+    AppendMenuW(m, MF_STRING, 6, L"Check for updates");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 3, L"Exit");
     POINT p;
@@ -199,6 +200,8 @@ static void TrayMenu() {
         g_dirty = true;
         SaveAll();
         UpdateTimerSpeed(IsWindowVisible(g_hwnd) || g_settings.overlayEnabled || g_settings.hudEnabled);
+    } else if (id == 6) {
+        UpdaterCheckNow();
     }
 }
 
@@ -278,6 +281,48 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SaveAll();
             PostQuitMessage(0);
             return 0;
+        case WM_UPDATE_NOTIFY: {
+            // a newer version exists; ask the user exactly once per version
+            static bool promptOpen = false;
+            std::string tag = UpdaterPendingTag(); // set by the worker before the post
+            if (promptOpen) return 0;
+            if (!wp && g_settings.updateDismissed == tag) return 0; // auto: postponed already
+            std::wstring tagW;
+            for (char c : tag) tagW.push_back((wchar_t)(unsigned char)c);
+            wchar_t text[640];
+            swprintf(text, 640,
+                     L"نسخه جدید KeyMouse Counter (%s) منتشر شده است.\n\n"
+                     L"الان آپدیت شود؟\n"
+                     L"(برنامه یک‌بار بسته می‌شود، خودکار جایگزین و دوباره بالا می‌آید)",
+                     tagW.c_str());
+            promptOpen = true;
+            int r = MessageBoxW(h, text, L"آپدیت جدید",
+                                MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+            promptOpen = false;
+            g_settings.updateDismissed = tag; // handled or postponed: never re-prompt this version
+            g_dirty = true;
+            if (r == IDYES) UpdaterApplyNow();
+            SaveAll();
+            return 0;
+        }
+        case WM_UPDATE_UPTODATE:
+            MessageBoxW(h, L"شما به‌روز هستید!\nآخرین نسخهٔ KeyMouse Counter نصب است.",
+                        L"بررسی آپدیت",
+                        MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+            return 0;
+        case WM_UPDATE_FAILED:
+            if (wp) {
+                MessageBoxW(h,
+                            L"دانلود آپدیت انجام نشد.\nاتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
+                            L"خطا در آپدیت",
+                            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+            }
+            return 0;
+        case WM_UPDATE_READY:
+            // the helper script waits for this process to exit, replaces the
+            // exe and starts the new version — one single restart.
+            DestroyWindow(h);
+            return 0;
         case WM_ENDSESSION:
             if (wp) SaveAll();
             break;
@@ -346,6 +391,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
     g_hMouse = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, hi, 0);
 
     TrayAdd();
+    UpdaterStart(); // background: check GitHub for a newer release
     if (g_settings.startMinimized) {
         ShowWindow(g_hwnd, SW_HIDE);
         UpdateTimerSpeed(g_settings.overlayEnabled || g_settings.hudEnabled);

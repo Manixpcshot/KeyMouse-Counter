@@ -197,6 +197,10 @@ void LoadAll() {
         g_settings.autostart = GetB(*s, "autostart", false);
         g_settings.startMinimized = GetB(*s, "startMinimized", false);
         g_settings.closeToTray = GetB(*s, "closeToTray", true);
+        g_settings.updateAuto = GetB(*s, "updateAuto", true);
+        if (auto* d = Get(*s, "updateDismissed")) {
+            if (d->t == Json::STR) g_settings.updateDismissed = d->s;
+        }
     }
     if (auto* ov = Get(root, "overlay")) {
         g_settings.overlayEnabled = GetB(*ov, "enabled", true);
@@ -281,7 +285,10 @@ void SaveAll() {
     os << "{\n  \"settings\": {\"dark\": " << (g_settings.dark ? "true" : "false")
        << ", \"autostart\": " << (g_settings.autostart ? "true" : "false")
        << ", \"startMinimized\": " << (g_settings.startMinimized ? "true" : "false")
-       << ", \"closeToTray\": " << (g_settings.closeToTray ? "true" : "false") << "},\n";
+       << ", \"closeToTray\": " << (g_settings.closeToTray ? "true" : "false")
+       << ", \"updateAuto\": " << (g_settings.updateAuto ? "true" : "false")
+       << ", \"updateDismissed\": \"" << JsonEsc(g_settings.updateDismissed) << "\""
+       << "},\n";
 
     os << "  \"overlay\": {\n"
        << "    \"enabled\": " << (g_settings.overlayEnabled ? "true" : "false")
