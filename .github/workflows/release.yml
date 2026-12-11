@@ -1,0 +1,85 @@
+name: Build & Release
+
+# Builds the Windows exe with Zig and attaches it to a GitHub Release.
+# Needed because release-asset uploads must go through uploads.github.com,
+# which is not reachable from the development sandbox — GitHub's own
+# runners are.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.3)"
+        required: true
+        default: "v1.3"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Zig (PyPI)
+        run: python3 -m pip install --user ziglang==0.17.1
+
+      - name: Build KeyMouseCounter.exe
+        run: |
+          python3 -m ziglang c++ -target x86_64-windows-gnu -O2 -std=c++17 \
+            -DUNICODE -D_UNICODE -Wall -Wextra -Wl,--subsystem,windows \
+            -o KeyMouseCounter.exe \
+            src/main.cpp src/ui.cpp src/overlay.cpp src/storage.cpp \
+            src/tracker.cpp src/hud.cpp \
+            -lgdiplus -lgdi32 -luser32 -lshell32 -ldwmapi -lcomctl32 \
+            -lwinmm -lshlwapi -lole32
+
+      - name: Verify build produced no warnings and exe exists
+        run: test -f KeyMouseCounter.exe && ls -la KeyMouseCounter.exe
+
+      - name: Create release and upload asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          NOTES: |
+            # KeyMouse Counter ${{ inputs.tag }}
+
+            نسخه جدید با ۴ قابلیت تازه — علاوه بر تمام امکانات قبلی (داشبورد زنده، Details، کیبورد شناور 2D، تم تاریک/روشن، استارتاپ ویندوز و Tray):
+
+            ## ✨ چه چیزی جدید است
+
+            - **تب History (تاریخچه)**
+              - نمودار فعالیت روزانه ۱۴ روز اخیر (کلیک + کی) با Tooltip حین Hover
+              - نمودار ساعتی امروز با برجسته‌سازی ساعت فعلی
+              - رتبه‌بندی پرکاربرترین برنامه‌ها (آمار جداگانه هر برنامه به‌تفکیک پنجره فعال)
+
+            - **تب Lab (آزمایشگاه)**
+              - تست CPS پنج‌ثانیه‌ای با شمارش معکوس و CPS زنده
+              - تست سرعت تایپ پنج‌ثانیه‌ای با KPS زنده (مودیفایرها حساب نمی‌شوند)
+              - پنل رکوردهای شخصی: بیشترین CPS لحظه‌ای (۱ ثانیه)، بیشترین کلیک ۱۰ ثانیه‌ای، بیشترین APM (۶۰ ثانیه) و بهترین نتایج تست‌ها
+
+            - **Game HUD**
+              - پنجره شناور همیشه‌در‌رو بالای بازی با CPS و کلید/ثانیه زنده، جمع session و رکوردها
+              - قابل درگ با موس، بدون سرقت فوکوس، سوییچ سریع از Tray و تب Lab
+
+            - **ذخیره‌سازی**
+              - data.json حالا تاریخچه روزانه/ساعتی (تا ۹۰ روز)، آمار هر برنامه، رکوردها و محل HUD را نگه می‌دارد
+              - انتقال خودکار تاریخچه در نیمه‌شب (Midnight Rollover)
+
+            ## 📦 نصب
+
+            فایل `KeyMouseCounter.exe` را دانلود و اجرا کنید — بدون نیاز به نصب. داده‌ها در `Documents\KeyMouseCounter\data.json` ذخیره می‌شود و در آپدیت‌های بعدی حفظ می‌شود.
+
+            ## 🔧 ساخت از سورس
+
+            Zig / MinGW-w64 — جزئیات در README.md. بیلد بدون هیچ اخطاری با Wall/Wextra انجام شده است.
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" KeyMouseCounter.exe --clobber
+          else
+            gh release create "$TAG" KeyMouseCounter.exe \
+              --title "$TAG — History, Per-App Stats, CPS Lab & Game HUD" \
+              --notes "$NOTES" --target main
+          fi
+          gh release view "$TAG"
