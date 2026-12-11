@@ -1,0 +1,9 @@
+*.exe
+*.pdb
+*.o
+*.obj
+*.zip
+KeyMouseCounter/
+data.json
+google_drive/
+.venv/
