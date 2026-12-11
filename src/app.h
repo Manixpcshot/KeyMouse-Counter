@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.5"
+#define KMC_VERSION L"1.6"
 
 // updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
