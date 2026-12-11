@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.8)"
+        description: "Release tag (e.g. v1.9)"
         required: false
-        default: "v1.8"
+        default: "v1.9"
 
 permissions:
   contents: write
@@ -35,7 +35,7 @@ jobs:
             src/main.cpp src/ui.cpp src/overlay.cpp src/storage.cpp \
             src/tracker.cpp src/hud.cpp src/updater.cpp \
             -lgdiplus -lgdi32 -luser32 -lshell32 -ldwmapi -lcomctl32 \
-            -lwinmm -lshlwapi -lole32 -lwinhttp
+            -lwinmm -lshlwapi -lole32 -lwinhttp -lcomdlg32
 
       - name: Verify build produced no warnings and exe exists
         run: test -f KeyMouseCounter.exe && ls -la KeyMouseCounter.exe
@@ -47,19 +47,20 @@ jobs:
           NOTES: |
             # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
-            نسخه‌ای با پنل موس شناور و مسافت دقیق‌تر — علاوه بر تمام امکانات قبلی (تاریخچه جدید، بررسی دستی آپدیت، آپدیت خودکار، محافظت از داده‌ها، آزمایشگاه CPS، Game HUD و ...):
+            نسخه‌ای با هدف روزانه و خروجی CSV — علاوه بر تمام امکانات قبلی (پنل موس شناور، مسافت دقیق، تاریخچه جدید، بررسی دستی آپدیت، محافظت از داده‌ها و ...):
 
             ## ✨ چه چیزی جدید است
 
-            - **پنل موس شناور (مثل کیبورد، حالا برای موس)**
-              - شکل موس کنار کیبورد شناور: دکمه‌های چپ/راست و اسکرول‌ویل که هنگام کلیک و اسکرول مثل کلیدها روشن می‌شوند
-              - سوییچ `Mouse Panel` در تب Overlay برای روشن/خاموش کردن — رنگ‌ها و اندازه از تنظیمات خود اورلی پیروی می‌کنند
-              - رفع روشن نشدن کلیدهای LMB/RMB در اورلی (کلیک وسط و دکمه‌های X هم اضافه شد)
-            - **مسافت موس دقیق‌تر**
-              - اصلاح مقیاس بر اساس DPI واقعی نمایشگر — روی نمایشگرهای ۱۲۵٪/۱۵۰٪ دیگر خیلی زود «یک متر» نشان نمی‌دهد
-              - فیلتر پرش‌های ناگهانی موس (جابه‌جایی‌های برنامه‌ای مثل `SetCursorPos`) که مسافت را غیرواقعی زیاد می‌کرد
-              - نمایش دقیق‌تر: `85 cm`، `1.25 m`، `12.3 m`، `1.45 km`
-            - **مرتب‌سازی طراحی:** دکمه‌های Settings هم‌اندازه، سگمنت‌های Session/All time و History یکدست، تراز بهتر دکمه‌ها
+            - **هدف روزانه (Daily Goal)**
+              - اسلایدر جدید در تب Settings: ۰ تا ۱۰۰هزار کلید در روز (صفر = خاموش)
+              - نوار پیشرفت روی داشبورد: `3,450 / 10,000 keys · 35%` با انیمیشن نرم
+              - هنگام رسیدن به هدف، نوار به رنگ سبز درمی‌آید و با نفس می‌زند ✓
+              - کلیک روی نوار → مستقیماً به تنظیمات هدف می‌رود
+            - **خروجی CSV**
+              - دکمه `Export CSV` در تاریخچه ← بخش Records
+              - شامل: خلاصه، تاریخچه ۹۰ روز، آمار ساعتی امروز، آمار هر برنامه (با session) و رکوردها
+              - سازگار با Excel (UTF-8 با BOM) و ذخیره‌با-نام-تاریخ
+            - **مرتب‌سازی:** ردیف جدید هدف در Settings با اسلایدر هماهنگ با اسلایدهای اورلی
 
             ## 📦 نصب
 
@@ -73,7 +74,7 @@ jobs:
             gh release upload "$TAG" KeyMouseCounter.exe --clobber
           else
             gh release create "$TAG" KeyMouseCounter.exe \
-              --title "$TAG — Mouse Overlay Panel & Accurate Distance" \
+              --title "$TAG — Daily Goal & CSV Export" \
               --notes "$NOTES" --target main
           fi
           gh release view "$TAG"

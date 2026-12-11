@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.8"
+#define KMC_VERSION L"1.9"
 
 // updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
@@ -50,6 +50,7 @@ struct Settings {
     float overlayBgOpacity = 0.48f;
     bool overlayClickThrough = false;
     bool overlayMouse = true; // show the mouse panel inside the overlay
+    long long dailyGoal = 10000; // keys per day; 0 = goal off
     uint32_t overlayActiveColor = 0xFF6366F1; // pressed key color
     uint32_t overlayKeyColor    = 0xFF181D29; // keycap base color
     uint32_t overlayTextColor   = 0xFFF1F5F9; // key label color
@@ -170,6 +171,7 @@ bool ReadAutostart();
 // ---------------- helpers ----------------
 std::wstring KeyName(int vk);
 std::wstring FormatNum(long long v);
+void ExportCsv(); // save daily/hourly/apps/records as a CSV file
 std::wstring FormatDistance(long long px);
 std::wstring FormatDuration(std::chrono::steady_clock::duration d);
 int NormVk(int vk); // merge L/R Shift, Ctrl, Alt, Win into generic codes

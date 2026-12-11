@@ -1,7 +1,9 @@
 #include "app.h"
 #include <shlobj.h>
 #include <objbase.h>
+#include <commdlg.h>
 #include <sstream>
+#include <fstream>
 #include <algorithm>
 #include <cwchar>
 #include <cstdio>
@@ -334,6 +336,7 @@ void LoadAll() {
         if (auto* d = Get(*s, "updateDismissed")) {
             if (d->t == Json::STR) g_settings.updateDismissed = d->s;
         }
+        g_settings.dailyGoal = std::clamp(GetLL(*s, "dailyGoal", 10000), 0LL, 100000LL);
     }
     if (auto* ov = Get(root, "overlay")) {
         g_settings.overlayEnabled = GetB(*ov, "enabled", true);
@@ -432,6 +435,7 @@ void SaveAll() {
        << ", \"closeToTray\": " << (g_settings.closeToTray ? "true" : "false")
        << ", \"updateAuto\": " << (g_settings.updateAuto ? "true" : "false")
        << ", \"updateDismissed\": \"" << JsonEsc(g_settings.updateDismissed) << "\""
+       << ", \"dailyGoal\": " << g_settings.dailyGoal
        << "},\n";
 
     os << "  \"overlay\": {\n"
@@ -659,4 +663,96 @@ std::wstring FormatDuration(std::chrono::steady_clock::duration d) {
     wchar_t buf[32];
     swprintf(buf, 32, L"%02lld:%02lld:%02lld", s / 3600, (s % 3600) / 60, s % 60);
     return buf;
+}
+
+// ================= CSV export =================
+static std::string CsvField(const std::string& s) {
+    if (s.find_first_of(",\"\n\r") == std::string::npos) return s;
+    std::string o = "\"";
+    for (char c : s) {
+        if (c == '"') o += "\"\"";
+        else o += c;
+    }
+    o += '"';
+    return o;
+}
+
+void ExportCsv() {
+    wchar_t file[MAX_PATH];
+    {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        swprintf(file, MAX_PATH, L"KeyMouseCounter-%04d-%02d-%02d.csv",
+                 st.wYear, st.wMonth, st.wDay);
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"CSV (comma-separated) (*.csv)\0*.csv\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"csv";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) return; // user cancelled
+
+    FILE* fp = _wfopen(file, L"wb"); // binary: we write the UTF-8 BOM ourselves
+    if (!fp) {
+        MessageBoxW(g_hwnd, L"ذخیره فایل CSV ممکن نشد.\nمسیر فایل را بررسی کنید.",
+                    L"خطا در خروجی", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return;
+    }
+    fputs("\xEF\xBB\xBF", fp); // UTF-8 BOM so Excel shows app names correctly
+
+    long long tk = 0, tc = 0;
+    for (int i = 0; i < 24; i++) { tk += g_histHourKeys[i]; tc += g_histHourClicks[i]; }
+
+    fputs("KeyMouse Counter data export\n\n", fp);
+    fputs("Summary\nmetric,value\n", fp);
+    fprintf(fp, "total_keys,%lld\n", g_totals.keys);
+    fprintf(fp, "total_clicks,%lld\n", g_totals.clicks);
+    fprintf(fp, "total_wheel,%lld\n", g_totals.wheel);
+    fprintf(fp, "total_distance_px,%lld\n", g_totals.distance);
+    fprintf(fp, "total_distance_cm,%.0f\n",
+            g_totals.distance / 37.7952755906 * (96.0 / ScreenDpi()));
+    fprintf(fp, "daily_goal_keys,%lld\n\n", g_settings.dailyGoal);
+
+    fputs("Daily history (newest first)\ndate,keys,clicks\n", fp);
+    if (!g_histToday.empty())
+        fprintf(fp, "%s,%lld,%lld\n", g_histToday.c_str(), tk, tc);
+    for (auto it = g_histDays.rbegin(); it != g_histDays.rend(); ++it) {
+        if (it->first == g_histToday) continue;
+        fprintf(fp, "%s,%lld,%lld\n", it->first.c_str(), it->second.keys, it->second.clicks);
+    }
+
+    fputs("\nToday by hour\nhour,keys,clicks\n", fp);
+    for (int i = 0; i < 24; i++)
+        fprintf(fp, "%d,%lld,%lld\n", i, g_histHourKeys[i], g_histHourClicks[i]);
+
+    fputs("\nApps (all time)\napp,keys,clicks,session_keys,session_clicks\n", fp);
+    for (auto& kv : g_appTotals) {
+        long long sk = 0, sc = 0;
+        auto sit = g_appSession.find(kv.first);
+        if (sit != g_appSession.end()) { sk = sit->second.keys; sc = sit->second.clicks; }
+        std::string name = CsvField(kv.first);
+        fprintf(fp, "%s,%lld,%lld,%lld,%lld\n", name.c_str(),
+                kv.second.keys, kv.second.clicks, sk, sc);
+    }
+
+    fputs("\nRecords\nmetric,value\n", fp);
+    fprintf(fp, "best_cps,%lld\n", g_records.bestCps);
+    fprintf(fp, "best_clicks_10s,%lld\n", g_records.bestClicks10s);
+    fprintf(fp, "best_apm,%lld\n", g_records.bestApm);
+    fprintf(fp, "click_test_5s,%lld\n", g_records.clickTest);
+    fprintf(fp, "type_test_5s,%lld\n", g_records.typeTest);
+
+    bool ok = (ferror(fp) == 0);
+    fclose(fp);
+    if (!ok) {
+        MessageBoxW(g_hwnd, L"نوشتن فایل CSV ناقص ماند.\nدیسک را بررسی کنید.",
+                    L"خطا در خروجی", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return;
+    }
+    std::wstring msg = L"خروجی CSV با موفقیت ذخیره شد:\n" + std::wstring(file);
+    MessageBoxW(g_hwnd, msg.c_str(), L"خروجی داده",
+                MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
 }
