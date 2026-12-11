@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.3)"
+        description: "Release tag (e.g. v1.4)"
         required: false
-        default: "v1.3"
+        default: "v1.4"
 
 permissions:
   contents: write
@@ -33,9 +33,9 @@ jobs:
             -DUNICODE -D_UNICODE -Wall -Wextra -Wl,--subsystem,windows \
             -o KeyMouseCounter.exe \
             src/main.cpp src/ui.cpp src/overlay.cpp src/storage.cpp \
-            src/tracker.cpp src/hud.cpp \
+            src/tracker.cpp src/hud.cpp src/updater.cpp \
             -lgdiplus -lgdi32 -luser32 -lshell32 -ldwmapi -lcomctl32 \
-            -lwinmm -lshlwapi -lole32
+            -lwinmm -lshlwapi -lole32 -lwinhttp
 
       - name: Verify build produced no warnings and exe exists
         run: test -f KeyMouseCounter.exe && ls -la KeyMouseCounter.exe
@@ -47,27 +47,16 @@ jobs:
           NOTES: |
             # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
-            نسخه جدید با ۴ قابلیت تازه — علاوه بر تمام امکانات قبلی (داشبورد زنده، Details، کیبورد شناور 2D، تم تاریک/روشن، استارتاپ ویندوز و Tray):
+            نسخه جدید با قابلیت آپدیت خودکار — علاوه بر تمام امکانات قبلی (داشبورد زنده، Details، تاریخچه، آزمایشگاه CPS، کیبورد شناور 2D، Game HUD، تم تاریک/روشن، استارتاپ ویندوز و Tray):
 
             ## ✨ چه چیزی جدید است
 
-            - **تب History (تاریخچه)**
-              - نمودار فعالیت روزانه ۱۴ روز اخیر (کلیک + کی) با Tooltip حین Hover
-              - نمودار ساعتی امروز با برجسته‌سازی ساعت فعلی
-              - رتبه‌بندی پرکاربرترین برنامه‌ها (آمار جداگانه هر برنامه به‌تفکیک پنجره فعال)
-
-            - **تب Lab (آزمایشگاه)**
-              - تست CPS پنج‌ثانیه‌ای با شمارش معکوس و CPS زنده
-              - تست سرعت تایپ پنج‌ثانیه‌ای با KPS زنده (مودیفایرها حساب نمی‌شوند)
-              - پنل رکوردهای شخصی: بیشترین CPS لحظه‌ای (۱ ثانیه)، بیشترین کلیک ۱۰ ثانیه‌ای، بیشترین APM (۶۰ ثانیه) و بهترین نتایج تست‌ها
-
-            - **Game HUD**
-              - پنجره شناور همیشه‌در‌رو بالای بازی با CPS و کلید/ثانیه زنده، جمع session و رکوردها
-              - قابل درگ با موس، بدون سرقت فوکوس، سوییچ سریع از Tray و تب Lab
-
-            - **ذخیره‌سازی**
-              - data.json حالا تاریخچه روزانه/ساعتی (تا ۹۰ روز)، آمار هر برنامه، رکوردها و محل HUD را نگه می‌دارد
-              - انتقال خودکار تاریخچه در نیمه‌شب (Midnight Rollover)
+            - **آپدیت خودکار (Auto Update)**
+              - برنامه در پس‌زمینه نسخه‌های جدید را از GitHub بررسی می‌کند
+              - اگر نسخه جدیدی باشد فقط **یک بار** از کاربر می‌پرسد: «الان آپدیت شود؟»
+              - با انتخاب «بله» خودکار دانلود می‌کند، برنامه یک‌بار ریست می‌شود و نسخه جدید جایگزین و دوباره اجرا می‌شود
+              - با انتخاب «خیر» برای همان نسخه دیگر مزاحم نمی‌شود و فقط نسخه‌های جدیدتر دوباره پیشنهاد می‌شوند
+              - از تب Settings می‌توان این قابلیت را خاموش/روشن کرد و از منوی Tray دستی «Check for updates» زد
 
             ## 📦 نصب
 
@@ -81,7 +70,7 @@ jobs:
             gh release upload "$TAG" KeyMouseCounter.exe --clobber
           else
             gh release create "$TAG" KeyMouseCounter.exe \
-              --title "$TAG — History, Per-App Stats, CPS Lab & Game HUD" \
+              --title "$TAG — Auto Update" \
               --notes "$NOTES" --target main
           fi
           gh release view "$TAG"

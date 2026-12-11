@@ -62,10 +62,10 @@ static float g_scroll = 0.0f;
 static float g_scrollTarget = 0.0f;
 static float g_maxScroll = 0.0f;
 
-static float g_togAnim[4] = {1, 0, 0, 1};
+static float g_togAnim[5] = {1, 0, 0, 1, 1};
 static float g_ovTogEnable = 1.0f;
 static float g_ovTogLock = 0.0f;
-static float g_rowHover[4] = {0};
+static float g_rowHover[5] = {0};
 static float g_titleHover[3] = {0};
 static float g_btnHover[2] = {0};
 static float g_resetAnim = 0.0f;
@@ -77,7 +77,7 @@ enum {
     H_NAV0 = 1, H_NAV1, H_NAV2, H_NAV3, H_NAV4, H_NAV5,
     H_THEME, H_MIN, H_CLOSE,
     H_CPS_START, H_TYPE_START, H_HUD_TOGGLE,
-    H_TOG_DARK, H_TOG_AUTO, H_TOG_STARTMIN, H_TOG_CLOSETRAY,
+    H_TOG_DARK, H_TOG_AUTO, H_TOG_STARTMIN, H_TOG_CLOSETRAY, H_TOG_AUTOUPD,
     H_RESET, H_OPENFOLDER, H_SCOPE0, H_SCOPE1,
     H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH,
     H_OV_PRESET0, H_OV_PRESET1, H_OV_PRESET2, H_OV_PRESET3, H_OV_PRESET4,
@@ -309,6 +309,7 @@ void UiInit() {
     g_togAnim[1] = g_settings.autostart ? 1.0f : 0.0f;
     g_togAnim[2] = g_settings.startMinimized ? 1.0f : 0.0f;
     g_togAnim[3] = g_settings.closeToTray ? 1.0f : 0.0f;
+    g_togAnim[4] = g_settings.updateAuto ? 1.0f : 0.0f;
     g_ovTogEnable = g_settings.overlayEnabled ? 1.0f : 0.0f;
     g_ovTogLock = g_settings.overlayClickThrough ? 1.0f : 0.0f;
     g_ovBgAnim = (float)g_settings.overlayBgMode;
@@ -385,8 +386,9 @@ void UiTick(float dt) {
     if (g_scrollTarget > g_maxScroll) g_scrollTarget = g_maxScroll;
     g_scroll = ExpEase(g_scroll, g_scrollTarget, 18.0f, dt);
 
-    bool tvals[4] = {g_settings.dark, g_settings.autostart, g_settings.startMinimized, g_settings.closeToTray};
-    for (int i = 0; i < 4; i++) g_togAnim[i] = ExpEase(g_togAnim[i], tvals[i] ? 1.0f : 0.0f, 16.0f, dt);
+    bool tvals[5] = {g_settings.dark, g_settings.autostart, g_settings.startMinimized,
+                     g_settings.closeToTray, g_settings.updateAuto};
+    for (int i = 0; i < 5; i++) g_togAnim[i] = ExpEase(g_togAnim[i], tvals[i] ? 1.0f : 0.0f, 16.0f, dt);
     g_ovTogEnable = ExpEase(g_ovTogEnable, g_settings.overlayEnabled ? 1.0f : 0.0f, 16.0f, dt);
     g_ovTogLock   = ExpEase(g_ovTogLock, g_settings.overlayClickThrough ? 1.0f : 0.0f, 16.0f, dt);
     g_hudTogAnim  = ExpEase(g_hudTogAnim, g_settings.hudEnabled ? 1.0f : 0.0f, 16.0f, dt);
@@ -425,16 +427,16 @@ void UiTick(float dt) {
         }
         if (g_tab == 5) {
             REAL cardX = areaX + 28, cardY = areaY + 86, cardW = areaW - 56;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 5; i++) {
                 RectF row(cardX + 8, cardY + 8 + i * 68, cardW - 16, 66);
                 g_rowHover[i] = ExpEase(g_rowHover[i], Hover(row) ? 1.0f : 0.0f, 15.0f, dt);
             }
-            REAL by = cardY + 4 * 68 + 16 + 20;
+            REAL by = cardY + 5 * 68 + 16 + 20;
             RectF b1(areaX + 28, by, 210, 44), b2(areaX + 28 + 224, by, 200, 44);
             g_btnHover[0] = ExpEase(g_btnHover[0], Hover(b1) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[1] = ExpEase(g_btnHover[1], Hover(b2) ? 1.0f : 0.0f, 15.0f, dt);
         } else {
-            for (int i = 0; i < 4; i++) g_rowHover[i] = 0.0f;
+            for (int i = 0; i < 5; i++) g_rowHover[i] = 0.0f;
             g_btnHover[0] = g_btnHover[1] = 0.0f;
         }
     }
@@ -755,7 +757,7 @@ static void DrawSidebar(Graphics* g, int H) {
     DrawTextC(g, L"ACTIVE SESSION", fBadge, T.muted, RectF(statusCard.X + 30, statusCard.Y + 11, statusCard.Width - 40, 18), 0, true);
     DrawTextC(g, FormatDuration(dur), fTitle, T.text, RectF(statusCard.X + 14, statusCard.Y + 32, statusCard.Width - 28, 24), 0, true);
     DrawTextC(g, FormatNum(apm) + L" actions / min", fSmall, T.muted, RectF(statusCard.X + 14, statusCard.Y + 58, statusCard.Width - 28, 18), 0, true);
-    DrawTextC(g, L"v1.3 · Documents save", fSmall, T.muted, RectF(16, (REAL)(H - 24), SIDE_W - 32, 16), 0, true);
+    DrawTextC(g, L"v" KMC_VERSION L" · Documents save", fSmall, T.muted, RectF(16, (REAL)(H - 24), SIDE_W - 32, 16), 0, true);
 }
 
 // ================= dashboard =================
@@ -1792,14 +1794,15 @@ static void DrawSettings(Graphics* g, const RectF& area) {
         {L"Start with Windows", L"Launch automatically when you sign in", H_TOG_AUTO},
         {L"Start minimized", L"Start silently in the system tray", H_TOG_STARTMIN},
         {L"Close to tray", L"Closing the window keeps counting in the background", H_TOG_CLOSETRAY},
+        {L"Auto update", L"Check GitHub for new versions and install in one click", H_TOG_AUTOUPD},
     };
 
-    RectF card(area.X + 28, area.Y + 86, area.Width - 56, 4 * 68 + 16);
+    RectF card(area.X + 28, area.Y + 86, area.Width - 56, 5 * 68 + 16);
     DrawCardShadow(g, card, 16);
     FillRound(g, card, 16, T.card);
     StrokeRound(g, card, 16, T.border);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         RectF row(card.X + 8, card.Y + 8 + i * 68, card.Width - 16, 66);
         if (g_rowHover[i] > 0.01f) FillRound(g, row, 12, WithAlpha(T.hover, (BYTE)(190 * g_rowHover[i])));
         DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, row.Width - 90, 22), 0, true);
@@ -1807,7 +1810,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
         RectF tog(row.X + row.Width - 64, row.Y + 20, 48, 26);
         DrawToggle(g, tog, g_togAnim[i]);
         AddHot(row, rows[i].id);
-        if (i < 3) {
+        if (i < 4) {
             Pen pen(T.border, 1.f);
             g->DrawLine(&pen, PointF(row.X + 14, row.Y + 67.5f), PointF(row.X + row.Width - 14, row.Y + 67.5f));
         }
@@ -1840,7 +1843,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     AddHot(b2, H_OPENFOLDER);
 
     DrawTextC(g, L"Data file (persists across updates): " + DataDir() + L"\\data.json", fSmall, T.muted, RectF(area.X + 28, by + 62, area.Width - 56, 18), 0, true);
-    DrawTextC(g, L"KeyMouse Counter v1.3 — live counters, history, per-app stats, CPS lab and the floating 2D overlay.", fSmall, T.muted, RectF(area.X + 28, by + 82, area.Width - 56, 18), 0, true);
+    DrawTextC(g, L"KeyMouse Counter v" KMC_VERSION L" — live counters, history, per-app stats, CPS lab, floating 2D overlay and auto updates.", fSmall, T.muted, RectF(area.X + 28, by + 82, area.Width - 56, 18), 0, true);
 }
 
 // ================= paint =================
@@ -2020,6 +2023,8 @@ void UiMouseDown(POINT pt) {
                     g_settings.startMinimized = !g_settings.startMinimized; g_dirty = true; SaveAll(); break;
                 case H_TOG_CLOSETRAY:
                     g_settings.closeToTray = !g_settings.closeToTray; g_dirty = true; SaveAll(); break;
+                case H_TOG_AUTOUPD:
+                    g_settings.updateAuto = !g_settings.updateAuto; g_dirty = true; SaveAll(); break;
                 case H_RESET:
                     if (!g_resetArmed) { g_resetArmed = true; g_resetArmTick = GetTickCount(); }
                     else {
