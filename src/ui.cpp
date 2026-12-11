@@ -65,6 +65,9 @@ static float g_navPillY = 0.0f;
 static float g_navHover[6] = {0, 0, 0, 0, 0, 0};
 static float g_pageAnim = 1.0f;
 static float g_scopeAnim = 0.0f;
+static int g_histView = 0;           // History tab: 0 overview … 4 records
+static float g_histSegAnim = 0.0f;   // eased position of the History pill
+static DWORD g_updCheckTick = 0;     // Settings: manual-check "Checking…" feedback
 static float g_ovBgAnim = 0.0f;
 
 static float g_cardHover[4] = {0, 0, 0, 0};
@@ -95,7 +98,7 @@ static float g_ovTogEnable = 1.0f;
 static float g_ovTogLock = 0.0f;
 static float g_rowHover[5] = {0};
 static float g_titleHover[3] = {0};
-static float g_btnHover[2] = {0};
+static float g_btnHover[3] = {0};
 static float g_resetAnim = 0.0f;
 static float g_hudTogAnim = 0.0f;
 static bool g_mouseMoved = false; // set on WM_MOUSEMOVE, consumed by UiTick
@@ -108,6 +111,9 @@ enum {
     H_CPS_START, H_TYPE_START, H_HUD_TOGGLE,
     H_TOG_DARK, H_TOG_AUTO, H_TOG_STARTMIN, H_TOG_CLOSETRAY, H_TOG_AUTOUPD,
     H_RESET, H_OPENFOLDER, H_SCOPE0, H_SCOPE1,
+    H_HIST0, H_HIST1, H_HIST2, H_HIST3, H_HIST4, // History segmented views
+    H_HIST_LAB,                                  // Records view → CPS/typing lab
+    H_CHECKUPD,                                  // Settings → manual update check
     H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH,
     H_OV_PRESET0, H_OV_PRESET1, H_OV_PRESET2, H_OV_PRESET3, H_OV_PRESET4,
     H_OV_CTARGET0, H_OV_CTARGET1, H_OV_CTARGET2, H_OV_CTARGET3,
@@ -478,7 +484,7 @@ static void SetTheme(int idx) {
 
 // ================= fonts =================
 static FontFamily* g_fam = nullptr;
-static Font *fTitle, *fMark, *fNav, *fHead, *fLabel, *fValue, *fSub, *fSmall, *fBtn, *fCap, *fCapNum, *fBadge, *fKeyMini;
+static Font *fTitle, *fMark, *fNav, *fHead, *fLabel, *fValue, *fSub, *fSmall, *fBtn, *fCap, *fCapNum, *fBadge, *fKeyMini, *fSec, *fNum;
 
 void UiInit() {
     g_fam = new FontFamily(L"Segoe UI");
@@ -495,6 +501,8 @@ void UiInit() {
     fCapNum  = new Font(g_fam, 11.0f, FontStyleRegular);
     fBadge   = new Font(g_fam, 9.0f, FontStyleBold);
     fKeyMini = new Font(g_fam, 8.8f, FontStyleBold);
+    fSec     = new Font(g_fam, 16.0f, FontStyleBold); // section titles
+    fNum     = new Font(g_fam, 26.0f, FontStyleBold); // medium stat numbers
 
     g_thFrom = g_thTo = Palette(g_settings.theme);
     g_themeAnim = 1.0f;
@@ -574,6 +582,7 @@ bool UiTick(float dt) {
         g_motion += dt * 4.2f;
     }
     g_scopeAnim = ExpEase(g_scopeAnim, g_scope ? 1.0f : 0.0f, 14.0f, dt);
+    g_histSegAnim = ExpEase(g_histSegAnim, (float)g_histView, 16.0f, dt);
     g_ovBgAnim = ExpEase(g_ovBgAnim, (float)g_settings.overlayBgMode, 14.0f, dt);
     g_navPillY = ExpEase(g_navPillY, (float)(TITLE_H + 16 + g_tab * 52), 16.0f, dt);
 
@@ -657,12 +666,14 @@ bool UiTick(float dt) {
                 g_rowHover[i] = ExpEase(g_rowHover[i], Hover(row) ? 1.0f : 0.0f, 15.0f, dt);
             }
             REAL by = cardY + 5 * 68 + 16 + 20;
-            RectF b1(areaX + 28, by, 210, 44), b2(areaX + 28 + 224, by, 200, 44);
+            RectF b1(areaX + 28, by, 210, 44), b2(areaX + 28 + 224, by, 200, 44),
+                  b3(areaX + 28 + 438, by, 216, 44);
             g_btnHover[0] = ExpEase(g_btnHover[0], Hover(b1) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[1] = ExpEase(g_btnHover[1], Hover(b2) ? 1.0f : 0.0f, 15.0f, dt);
+            g_btnHover[2] = ExpEase(g_btnHover[2], Hover(b3) ? 1.0f : 0.0f, 15.0f, dt);
         } else {
             for (int i = 0; i < 5; i++) g_rowHover[i] = 0.0f;
-            g_btnHover[0] = g_btnHover[1] = 0.0f;
+            g_btnHover[0] = g_btnHover[1] = g_btnHover[2] = 0.0f;
         }
     }
 
@@ -1396,20 +1407,36 @@ static void DrawLegendDot(Graphics* g, const RectF& r, const Color& c, const std
     DrawTextC(g, label, fBadge, T.muted, RectF(r.X + 13, r.Y, 46, 17), 0, true);
 }
 
-static void DrawHistory(Graphics* g, const RectF& area) {
-    DrawTextC(g, L"History", fHead, T.text, RectF(area.X + 28, area.Y + 20, 240, 34), 0, true);
-    DrawTextC(g, L"Daily and hourly activity trends recorded across days", fSub, T.muted,
-              RectF(area.X + 28, area.Y + 56, 480, 20), 0, true);
+// ================= history =================
+static void HistCard(Graphics* g, const RectF& r) {
+    DrawCardShadow(g, r, 16);
+    FillRound(g, r, 16, T.card);
+    StrokeRound(g, r, 16, T.border);
+}
 
-    // ---- daily chart (last 14 days) ----
-    RectF daily(area.X + 28, area.Y + 86, area.Width - 56, 240);
-    DrawCardShadow(g, daily, 16);
-    FillRound(g, daily, 16, T.card);
-    StrokeRound(g, daily, 16, T.border);
-    DrawTextC(g, L"DAILY ACTIVITY · LAST 14 DAYS", fLabel, T.muted,
-              RectF(daily.X + 20, daily.Y + 14, 300, 20), 0, true);
-    DrawLegendDot(g, RectF(daily.X + daily.Width - 176, daily.Y + 14, 0, 0), T.kb1, L"Keys");
-    DrawLegendDot(g, RectF(daily.X + daily.Width - 116, daily.Y + 14, 0, 0), T.ms1, L"Clicks");
+static std::wstring TruncName(const std::wstring& s, size_t n) {
+    if (s.size() <= n) return s;
+    return s.substr(0, n > 1 ? n - 1 : 1) + L"\x2026";
+}
+
+// compact stat tile: label / big value / sub line
+static void HistMini(Graphics* g, const RectF& r, const std::wstring& label,
+                     const std::wstring& value, Font* vf, const Color& vc,
+                     const std::wstring& sub) {
+    HistCard(g, r);
+    DrawTextC(g, label, fLabel, T.muted, RectF(r.X + 16, r.Y + 12, r.Width - 32, 18), 0, true);
+    DrawTextC(g, value, vf, vc, RectF(r.X + 16, r.Y + 32, r.Width - 32, 34), 0, true);
+    DrawTextC(g, sub, fSub, T.muted, RectF(r.X + 16, r.Y + r.Height - 28, r.Width - 32, 20), 0, true);
+}
+
+// 14-day bar chart shared by Overview (compact) and Daily (full size)
+static void DrawDailyChart(Graphics* g, const RectF& card, bool big) {
+    HistCard(g, card);
+    Font* tf = big ? fSec : fLabel;
+    DrawTextC(g, L"DAILY ACTIVITY · LAST 14 DAYS", tf, T.muted,
+              RectF(card.X + 20, card.Y + 14, 340, 26), 0, true);
+    DrawLegendDot(g, RectF(card.X + card.Width - 176, card.Y + 16, 0, 0), T.kb1, L"Keys");
+    DrawLegendDot(g, RectF(card.X + card.Width - 116, card.Y + 16, 0, 0), T.ms1, L"Clicks");
 
     const int N = 14;
     std::string dates[N];
@@ -1419,24 +1446,24 @@ static void DrawHistory(Graphics* g, const RectF& area) {
         dates[i] = DateMinus(N - 1 - i);
         DayTotals(dates[i], dk[i], dc[i]);
         maxV = std::max(maxV, std::max(dk[i], dc[i]));
-        sumK += dk[i]; sumC += dc[i];
+        sumK += dk[i];
+        sumC += dc[i];
     }
-    DrawTextC(g, FormatNum(sumK) + L" keys · " + FormatNum(sumC) + L" clicks", fSmall, T.muted,
-              RectF(daily.X + daily.Width - 176, daily.Y + 36, 156, 16), 2, true);
+    DrawTextC(g, FormatNum(sumK) + L" keys · " + FormatNum(sumC) + L" clicks",
+              big ? fCap : fSmall, T.muted,
+              RectF(card.X + card.Width - 250, card.Y + 44, 230, 18), 2, true);
 
-    REAL px = daily.X + 20, py = daily.Y + 60;
-    REAL pw = daily.Width - 40, ph = daily.Height - 60 - 30;
+    REAL px = card.X + 20, py = card.Y + (big ? 74 : 60);
+    REAL pw = card.Width - 40, ph = card.Height - (big ? 74 : 60) - (big ? 36 : 30);
     Pen gridPen(WithAlpha(T.border, 150), 1.0f);
     g->DrawLine(&gridPen, PointF(px, py + ph), PointF(px + pw, py + ph));
 
     REAL groupW = pw / (REAL)N;
-    REAL barW = std::min(13.0f, (groupW - 12.0f) / 2.0f);
+    REAL barW = std::min(big ? 20.0f : 13.0f, (groupW - 12.0f) / 2.0f);
     for (int i = 0; i < N; i++) {
         REAL gx = px + groupW * i;
         bool today = (dates[i] == g_histToday);
-        if (today) {
-            FillRound(g, RectF(gx + 1, py - 4, groupW - 2, ph + 4), 6, WithAlpha(T.accent, 22));
-        }
+        if (today) FillRound(g, RectF(gx + 1, py - 4, groupW - 2, ph + 4), 6, WithAlpha(T.accent, 22));
         REAL hk = (REAL)dk[i] / (REAL)maxV * (ph - 6.0f);
         REAL hc = (REAL)dc[i] / (REAL)maxV * (ph - 6.0f);
         REAL bx = gx + (groupW - barW * 2 - 4) / 2.0f;
@@ -1444,40 +1471,36 @@ static void DrawHistory(Graphics* g, const RectF& area) {
         if (dc[i] > 0) FillRoundGrad(g, RectF(bx + barW + 4, py + ph - hc, barW, hc), 3, T.ms1, T.ms2, true);
 
         std::wstring dlabel(dates[i].begin() + 8, dates[i].end()); // "DD"
-        DrawTextC(g, dlabel, today ? fBadge : fSmall, today ? T.accent : T.muted,
-                  RectF(gx, py + ph + 6, groupW, 18), 1, true);
+        DrawTextC(g, dlabel, today ? fCap : (big ? fCap : fSmall), today ? T.accent : T.muted,
+                  RectF(gx, py + ph + 6, groupW, big ? 22 : 18), 1, true);
 
-        // hover tooltip
         RectF hit(gx, py - 4, groupW, ph + 26);
         if (Hover(hit)) {
             std::wstring tip = L"  " + std::wstring(dates[i].begin(), dates[i].end()) +
                                L"  ·  " + FormatNum(dk[i]) + L" keys  ·  " + FormatNum(dc[i]) + L" clicks  ";
-            REAL tw = 24.0f + (REAL)tip.size() * 5.0f;
+            float cw = big ? 6.4f : 5.0f;
+            REAL tw = 24.0f + (REAL)tip.size() * cw;
             REAL tx = std::min(std::max(gx + groupW / 2 - tw / 2, px), px + pw - tw);
-            RectF tipR(tx, py + 2, tw, 24);
+            RectF tipR(tx, py + 2, tw, big ? 28 : 24);
             FillRound(g, tipR, 8, T.cap);
             StrokeRound(g, tipR, 8, LerpColor(T.capBorder, T.accent, 0.6f));
-            DrawTextC(g, tip, fSmall, T.text, tipR);
+            DrawTextC(g, tip, big ? fSub : fSmall, T.text, tipR);
         }
     }
+}
 
-    // ---- row 2: hourly + top apps ----
-    REAL rowY = daily.Y + daily.Height + 16;
-    REAL rowH = (area.Y + area.Height - 16) - rowY;
-    REAL hoursW = (area.Width - 56 - 16) * 0.56f;
-
-    RectF hourly(area.X + 28, rowY, hoursW, rowH);
-    DrawCardShadow(g, hourly, 16);
-    FillRound(g, hourly, 16, T.card);
-    StrokeRound(g, hourly, 16, T.border);
-    DrawTextC(g, L"HOURLY · TODAY", fLabel, T.muted, RectF(hourly.X + 20, hourly.Y + 14, 200, 20), 0, true);
+// today's 24-hour stacked chart (compact + full size variants)
+static void DrawHourlyChart(Graphics* g, const RectF& card, bool big) {
+    HistCard(g, card);
+    Font* tf = big ? fSec : fLabel;
+    DrawTextC(g, L"HOURLY · TODAY", tf, T.muted, RectF(card.X + 20, card.Y + 14, 240, 26), 0, true);
     long long tk = 0, tc = 0;
     for (int i = 0; i < 24; i++) { tk += g_histHourKeys[i]; tc += g_histHourClicks[i]; }
-    DrawTextC(g, FormatNum(tk) + L" keys · " + FormatNum(tc) + L" clicks", fSmall, T.muted,
-              RectF(hourly.X + hourly.Width - 176, hourly.Y + 14, 156, 18), 2, true);
+    DrawTextC(g, FormatNum(tk) + L" keys · " + FormatNum(tc) + L" clicks", big ? fCap : fSmall, T.muted,
+              RectF(card.X + card.Width - 250, card.Y + (big ? 44 : 36), 230, 18), 2, true);
 
-    REAL hpx = hourly.X + 20, hpy = hourly.Y + 48;
-    REAL hpw = hourly.Width - 40, hph = hourly.Height - 48 - 30;
+    REAL hpx = card.X + 20, hpy = card.Y + (big ? 74 : 48);
+    REAL hpw = card.Width - 40, hph = card.Height - (big ? 74 : 48) - (big ? 36 : 30);
     long long hmax = 1;
     int nowHour = 0;
     {
@@ -1486,18 +1509,18 @@ static void DrawHistory(Graphics* g, const RectF& area) {
         nowHour = st.wHour;
     }
     for (int i = 0; i < 24; i++) hmax = std::max(hmax, g_histHourKeys[i] + g_histHourClicks[i]);
+    Pen gridPen(WithAlpha(T.border, 150), 1.0f);
     g->DrawLine(&gridPen, PointF(hpx, hpy + hph), PointF(hpx + hpw, hpy + hph));
 
     REAL hgW = hpw / 24.0f;
-    REAL hgBar = std::max(4.0f, hgW * 0.62f);
+    REAL hgBar = std::max(big ? 8.0f : 4.0f, hgW * 0.62f);
     for (int i = 0; i < 24; i++) {
         REAL total = (REAL)(g_histHourKeys[i] + g_histHourClicks[i]);
         REAL hh = total / (REAL)hmax * (hph - 6.0f);
         REAL hc2 = (REAL)g_histHourClicks[i] / (REAL)hmax * (hph - 6.0f);
         REAL bx = hpx + hgW * i + (hgW - hgBar) / 2.0f;
-        if (i == nowHour && total > 0) {
+        if (i == nowHour && total > 0)
             FillRound(g, RectF(hpx + hgW * i + 1, hpy - 4, hgW - 2, hph + 4), 5, WithAlpha(T.accent, 26));
-        }
         if (hh > 0) {
             if (hh - hc2 > 0.5f) FillRoundGrad(g, RectF(bx, hpy + hph - hh, hgBar, hh - hc2), 3, T.kb1, T.kb2, true);
             if (hc2 > 0.5f) FillRoundGrad(g, RectF(bx, hpy + hph - hc2, hgBar, hc2), 3, T.ms1, T.ms2, true);
@@ -1505,70 +1528,364 @@ static void DrawHistory(Graphics* g, const RectF& area) {
         if (i % 6 == 0 || i == 23) {
             wchar_t hb[8];
             swprintf(hb, 8, L"%02d", i);
-            DrawTextC(g, hb, fSmall, T.muted, RectF(hpx + hgW * i - 8, hpy + hph + 6, hgW + 16, 16), 1, true);
+            DrawTextC(g, hb, big ? fCap : fSmall, big ? T.muted : T.muted,
+                      RectF(hpx + hgW * i - 8, hpy + hph + 6, hgW + 16, big ? 22 : 16), 1, true);
         }
         RectF hhit(hpx + hgW * i, hpy - 4, hgW, hph + 24);
         if (Hover(hhit)) {
             wchar_t tip[96];
             swprintf(tip, 96, L"  %02d:00  ·  %lld keys  ·  %lld clicks  ",
                      i, g_histHourKeys[i], g_histHourClicks[i]);
-            REAL tw = 24.0f + (REAL)wcslen(tip) * 5.0f;
+            float cw = big ? 6.4f : 5.0f;
+            REAL tw = 24.0f + (REAL)wcslen(tip) * cw;
             REAL tx = std::min(std::max(hpx + hgW * i + hgW / 2 - tw / 2, hpx), hpx + hpw - tw);
-            RectF tipR(tx, hpy + 2, tw, 24);
+            RectF tipR(tx, hpy + 2, tw, big ? 28 : 24);
             FillRound(g, tipR, 8, T.cap);
             StrokeRound(g, tipR, 8, LerpColor(T.capBorder, T.accent, 0.6f));
-            DrawTextC(g, tip, fSmall, T.text, tipR);
+            DrawTextC(g, tip, big ? fSub : fSmall, T.text, tipR);
+        }
+    }
+}
+
+// ---- view 0: overview (big stat tiles + compact chart) ----
+static void DrawHistOverview(Graphics* g, const RectF& A) {
+    long long tk = 0, tc = 0;
+    for (int i = 0; i < 24; i++) { tk += g_histHourKeys[i]; tc += g_histHourClicks[i]; }
+
+    long long k14 = 0, c14 = 0, bestK = 0, bestC = 0;
+    int active90 = 0, act14 = 0;
+    std::string bestDate;
+    for (int i = 0; i < 90; i++) {
+        std::string d = DateMinus(i);
+        long long k = 0, c = 0;
+        DayTotals(d, k, c);
+        if (i < 14) { k14 += k; c14 += c; if (k + c > 0) act14++; }
+        if (k + c > 0) active90++;
+        if (k + c > bestK + bestC) { bestK = k; bestC = c; bestDate = d; }
+    }
+    int streak = 0;
+    bool started = false;
+    for (int i = 0; i < 365; i++) {
+        long long k = 0, c = 0;
+        DayTotals(DateMinus(i), k, c);
+        if (k + c > 0) { streak++; started = true; }
+        else if (started) break;
+        else if (i > 0) break; // yesterday empty (today may still be zero)
+    }
+
+    REAL gap = 14;
+    REAL c1w = (A.Width - 3 * gap) / 4;
+    REAL y1 = A.Y, h1 = 140;
+
+    // row 1 — four headline tiles
+    for (int i = 0; i < 4; i++) {
+        RectF r(A.X + i * (c1w + gap), y1, c1w, h1);
+        HistCard(g, r);
+    }
+    {
+        RectF r(A.X, y1, c1w, h1);
+        DrawTextC(g, L"TODAY · KEYS", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        DrawTextC(g, FormatNum(tk), fValue, T.kb1, RectF(r.X + 12, r.Y + 38, r.Width - 24, 44), 0, true);
+        DrawTextC(g, L"clicks today: " + FormatNum(tc), fSub, T.muted,
+                  RectF(r.X + 12, r.Y + h1 - 30, r.Width - 24, 20), 0, true);
+    }
+    {
+        RectF r(A.X + (c1w + gap), y1, c1w, h1);
+        DrawTextC(g, L"TODAY · CLICKS", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        DrawTextC(g, FormatNum(tc), fValue, T.ms1, RectF(r.X + 12, r.Y + 38, r.Width - 24, 44), 0, true);
+        DrawTextC(g, L"keys today: " + FormatNum(tk), fSub, T.muted,
+                  RectF(r.X + 12, r.Y + h1 - 30, r.Width - 24, 20), 0, true);
+    }
+    {
+        RectF r(A.X + 2 * (c1w + gap), y1, c1w, h1);
+        DrawTextC(g, L"BEST DAY · ALL TIME", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        if (bestK + bestC > 0) {
+            DrawTextC(g, FormatNum(bestK + bestC), fValue, T.accent, RectF(r.X + 12, r.Y + 38, r.Width - 24, 44), 0, true);
+            std::wstring md(bestDate.begin() + 5, bestDate.end()); // "MM-DD"
+            DrawTextC(g, md + L"  ·  " + FormatNum(bestK) + L" keys · " + FormatNum(bestC) + L" clicks",
+                      fCap, T.muted, RectF(r.X + 10, r.Y + 84, r.Width - 20, 16), 0, true);
+            DrawTextC(g, L"highest total in one day", fSub, T.muted,
+                      RectF(r.X + 12, r.Y + h1 - 30, r.Width - 24, 20), 0, true);
+        } else {
+            DrawTextC(g, L"—", fValue, T.muted, RectF(r.X + 12, r.Y + 38, r.Width - 24, 44), 0, true);
+            DrawTextC(g, L"no activity recorded yet", fSub, T.muted,
+                      RectF(r.X + 12, r.Y + h1 - 30, r.Width - 24, 20), 0, true);
+        }
+    }
+    {
+        RectF r(A.X + 3 * (c1w + gap), y1, c1w, h1);
+        DrawTextC(g, L"ACTIVE STREAK", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        DrawTextC(g, std::to_wstring(streak), fValue, T.accent2, RectF(r.X + 12, r.Y + 38, r.Width - 24, 44), 0, true);
+        DrawTextC(g, streak == 1 ? L"day in a row" : L"days in a row", fSub, T.muted,
+                  RectF(r.X + 12, r.Y + 84, r.Width - 24, 20), 0, true);
+        DrawTextC(g, std::to_wstring(active90) + L" active days / 90", fCap, T.muted,
+                  RectF(r.X + 12, r.Y + h1 - 30, r.Width - 24, 16), 0, true);
+    }
+
+    // row 2 — totals + top app
+    REAL y2 = y1 + h1 + gap, h2 = 140;
+    REAL c2w = (A.Width - 2 * gap) / 3;
+    {
+        RectF r(A.X, y2, c2w, h2);
+        HistCard(g, r);
+        DrawTextC(g, L"LAST 14 DAYS", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        DrawTextC(g, FormatNum(k14 + c14), fNum, T.text, RectF(r.X + 12, r.Y + 36, r.Width - 24, 36), 0, true);
+        DrawTextC(g, FormatNum(k14) + L" keys · " + FormatNum(c14) + L" clicks", fSub, T.muted,
+                  RectF(r.X + 12, r.Y + 82, r.Width - 24, 20), 0, true);
+        DrawTextC(g, L"daily avg over " + std::to_wstring(act14) + L" active days", fCap, T.muted,
+                  RectF(r.X + 12, r.Y + h2 - 28, r.Width - 24, 16), 0, true);
+    }
+    {
+        RectF r(A.X + c2w + gap, y2, c2w, h2);
+        HistCard(g, r);
+        DrawTextC(g, L"ALL-TIME TOTAL", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        DrawTextC(g, FormatNum(g_totals.keys + g_totals.clicks), fNum, T.accent,
+                  RectF(r.X + 12, r.Y + 36, r.Width - 24, 36), 0, true);
+        DrawTextC(g, FormatNum(g_totals.keys) + L" keys · " + FormatNum(g_totals.clicks) + L" clicks",
+                  fSub, T.muted, RectF(r.X + 12, r.Y + 82, r.Width - 24, 20), 0, true);
+        DrawTextC(g, L"wheel " + FormatNum(g_totals.wheel) + L" · " + FormatDistance(g_totals.distance),
+                  fCap, T.muted, RectF(r.X + 12, r.Y + h2 - 28, r.Width - 24, 16), 0, true);
+    }
+    {
+        RectF r(A.X + 2 * (c2w + gap), y2, c2w, h2);
+        HistCard(g, r);
+        DrawTextC(g, L"TOP APP · ALL TIME", fLabel, T.muted, RectF(r.X + 16, r.Y + 14, r.Width - 32, 18), 0, true);
+        std::vector<std::pair<std::string, AppStat>> ranked(g_appTotals.begin(), g_appTotals.end());
+        std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+            return (a.second.keys + a.second.clicks) > (b.second.keys + b.second.clicks);
+        });
+        if (ranked.empty()) {
+            DrawTextC(g, L"—", fNum, T.muted, RectF(r.X + 12, r.Y + 36, r.Width - 24, 36), 0, true);
+            DrawTextC(g, L"start using apps to see stats", fSub, T.muted,
+                      RectF(r.X + 12, r.Y + 82, r.Width - 24, 20), 0, true);
+        } else {
+            const auto& top = ranked[0];
+            long long tot = top.second.keys + top.second.clicks;
+            DrawTextC(g, TruncName(Utf8ToW(top.first), 16), fTitle, T.text,
+                      RectF(r.X + 12, r.Y + 38, r.Width - 24, 26), 0, true);
+            DrawTextC(g, FormatNum(tot) + L" actions", fSub, T.accent,
+                      RectF(r.X + 12, r.Y + 74, r.Width - 24, 20), 0, true);
+            DrawTextC(g, FormatNum(top.second.keys) + L" keys · " + FormatNum(top.second.clicks) + L" clicks",
+                      fCap, T.muted, RectF(r.X + 12, r.Y + h2 - 28, r.Width - 24, 16), 0, true);
         }
     }
 
-    RectF apps(hourly.X + hourly.Width + 16, rowY, area.Width - 56 - hoursW - 16, rowH);
-    DrawCardShadow(g, apps, 16);
-    FillRound(g, apps, 16, T.card);
-    StrokeRound(g, apps, 16, T.border);
-    DrawTextC(g, L"TOP APPS · ALL TIME", fLabel, T.muted, RectF(apps.X + 20, apps.Y + 14, apps.Width - 40, 20), 0, true);
+    // row 3 — compact 14-day chart
+    REAL y3 = y2 + h2 + gap;
+    REAL h3 = A.Y + A.Height - y3;
+    DrawDailyChart(g, RectF(A.X, y3, A.Width, h3), false);
+}
+
+// ---- view 1: daily (summary strip + full chart) ----
+static void DrawHistDaily(Graphics* g, const RectF& A) {
+    long long k14 = 0, c14 = 0;
+    int act14 = 0;
+    for (int i = 0; i < 14; i++) {
+        long long k = 0, c = 0;
+        DayTotals(DateMinus(i), k, c);
+        k14 += k;
+        c14 += c;
+        if (k + c > 0) act14++;
+    }
+    REAL gap = 14, h1 = 92;
+    REAL sw = (A.Width - 2 * gap) / 3;
+    HistMini(g, RectF(A.X, A.Y, sw, h1), L"KEYS · 14 DAYS", FormatNum(k14), fNum, T.kb1,
+             L"total keystrokes this fortnight");
+    HistMini(g, RectF(A.X + sw + gap, A.Y, sw, h1), L"CLICKS · 14 DAYS", FormatNum(c14), fNum, T.ms1,
+             L"total mouse clicks this fortnight");
+    long long avg = act14 > 0 ? (k14 + c14) / act14 : 0;
+    HistMini(g, RectF(A.X + 2 * (sw + gap), A.Y, sw, h1), L"DAILY AVERAGE", FormatNum(avg), fNum, T.accent,
+             L"actions over " + std::to_wstring(act14) + L" active days");
+    DrawDailyChart(g, RectF(A.X, A.Y + h1 + gap, A.Width, A.Height - h1 - gap), true);
+}
+
+// ---- view 2: hourly ----
+static void DrawHistHourly(Graphics* g, const RectF& A) {
+    long long tk = 0, tc = 0;
+    int busy = 0;
+    long long busyV = 0;
+    for (int i = 0; i < 24; i++) {
+        tk += g_histHourKeys[i];
+        tc += g_histHourClicks[i];
+        long long v = g_histHourKeys[i] + g_histHourClicks[i];
+        if (v > busyV) { busyV = v; busy = i; }
+    }
+    REAL gap = 14, h1 = 92;
+    REAL sw = (A.Width - 2 * gap) / 3;
+    HistMini(g, RectF(A.X, A.Y, sw, h1), L"KEYS TODAY", FormatNum(tk), fNum, T.kb1,
+             L"keystrokes since midnight");
+    HistMini(g, RectF(A.X + sw + gap, A.Y, sw, h1), L"CLICKS TODAY", FormatNum(tc), fNum, T.ms1,
+             L"mouse clicks since midnight");
+    wchar_t bh[8];
+    swprintf(bh, 8, L"%02d:00", busy);
+    HistMini(g, RectF(A.X + 2 * (sw + gap), A.Y, sw, h1), L"BUSIEST HOUR",
+             busyV > 0 ? bh : L"—", fNum, T.accent,
+             busyV > 0 ? FormatNum(busyV) + L" actions in that hour" : L"no activity yet today");
+    DrawHourlyChart(g, RectF(A.X, A.Y + h1 + gap, A.Width, A.Height - h1 - gap), true);
+}
+
+// ---- view 3: per-app leaderboard ----
+static void DrawHistApps(Graphics* g, const RectF& A) {
+    HistCard(g, A);
+    DrawTextC(g, L"TOP APPS · ALL TIME", fSec, T.muted, RectF(A.X + 20, A.Y + 14, 320, 26), 0, true);
 
     std::vector<std::pair<std::string, AppStat>> ranked(g_appTotals.begin(), g_appTotals.end());
     std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
         return (a.second.keys + a.second.clicks) > (b.second.keys + b.second.clicks);
     });
-    if (ranked.empty()) {
-        DrawTextC(g, L"Start using apps — each keystroke and click is attributed to the active program.",
-                  fSmall, T.muted, RectF(apps.X + 18, apps.Y + 60, apps.Width - 36, 44), 0, true);
-    } else {
-        long long amax = 1;
-        for (size_t i = 0; i < ranked.size() && i < 7; i++)
-            amax = std::max(amax, ranked[i].second.keys + ranked[i].second.clicks);
-        int showN = (int)std::min(ranked.size(), (size_t)7);
-        REAL ry = apps.Y + 44;
-        for (int i = 0; i < showN; i++) {
-            const std::string& name = ranked[i].first;
-            const AppStat& as = ranked[i].second;
-            long long total = as.keys + as.clicks;
-            long long sess = 0;
-            auto sit = g_appSession.find(name);
-            if (sit != g_appSession.end()) sess = sit->second.keys + sit->second.clicks;
+    long long grand = 0;
+    for (auto& kv : g_appTotals) grand += kv.second.keys + kv.second.clicks;
+    DrawTextC(g, std::to_wstring(ranked.size()) + L" programs · " + FormatNum(grand) + L" actions total",
+              fSub, T.muted, RectF(A.X + A.Width - 340, A.Y + 16, 320, 22), 2, true);
 
-            RectF row(apps.X + 14, ry, apps.Width - 28, 32);
-            FillRound(g, row, 9, WithAlpha(T.cap, 140));
-            REAL ratio = (REAL)total / (REAL)amax;
-            if (ratio > 0.01f) {
-                auto* clip = RoundPath(row, 9);
-                auto st = g->Save();
-                g->SetClip(clip, CombineModeReplace);
-                FillRoundGrad(g, RectF(row.X, row.Y, std::max(10.0f, row.Width * ratio), row.Height),
-                              9, WithAlpha(T.kb1, 70), WithAlpha(T.kb2, 24));
-                g->Restore(st);
-                delete clip;
-            }
-            std::wstring label = Utf8ToW(name);
-            if (sess > 0) label += L"  ·  +" + FormatNum(sess) + L" now";
-            DrawTextC(g, label, fSmall, T.text, RectF(row.X + 10, row.Y + 1, row.Width - 92, 17), 0, true);
-            DrawTextC(g, FormatNum(total), fBadge, T.accent, RectF(row.X + row.Width - 76, row.Y + 1, 66, 17), 2, true);
-            DrawTextC(g, FormatNum(as.keys) + L" keys · " + FormatNum(as.clicks) + L" clicks", fBadge, T.muted,
-                      RectF(row.X + 10, row.Y + 17, row.Width - 20, 14), 0, true);
-            ry += 34;
-        }
+    if (ranked.empty()) {
+        DrawTextC(g, L"Start using your apps — every keystroke and click is attributed to the active program.",
+                  fSub, T.muted, RectF(A.X + 24, A.Y + A.Height / 2 - 14, A.Width - 48, 28), 1, true);
+        return;
     }
+
+    REAL rowH = 48;
+    int showN = (int)std::min(ranked.size(), (size_t)((A.Height - 64) / rowH));
+    long long amax = 1;
+    for (int i = 0; i < showN; i++)
+        amax = std::max(amax, ranked[i].second.keys + ranked[i].second.clicks);
+
+    REAL ry = A.Y + 54;
+    for (int i = 0; i < showN; i++) {
+        const std::string& name = ranked[i].first;
+        const AppStat& as = ranked[i].second;
+        long long total = as.keys + as.clicks;
+        long long sess = 0;
+        auto sit = g_appSession.find(name);
+        if (sit != g_appSession.end()) sess = sit->second.keys + sit->second.clicks;
+
+        RectF row(A.X + 16, ry, A.Width - 32, rowH - 6);
+        FillRound(g, row, 10, WithAlpha(T.cap, 150));
+        REAL ratio = grand > 0 ? (REAL)total / (REAL)amax : 0.0f;
+        if (ratio > 0.01f) {
+            auto* clip = RoundPath(row, 10);
+            auto st = g->Save();
+            g->SetClip(clip, CombineModeReplace);
+            FillRoundGrad(g, RectF(row.X, row.Y, std::max(10.0f, row.Width * ratio), row.Height),
+                          10, WithAlpha(T.kb1, 70), WithAlpha(T.kb2, 24));
+            g->Restore(st);
+            delete clip;
+        }
+        // rank badge
+        wchar_t rk[8];
+        swprintf(rk, 8, L"%d", i + 1);
+        DrawTextC(g, rk, fCap, i == 0 ? T.accent : T.muted,
+                  RectF(row.X + 10, row.Y + 6, 26, 16), 0, true);
+
+        std::wstring label = TruncName(Utf8ToW(name), 30);
+        if (sess > 0) label += L"  ·  +" + FormatNum(sess) + L" now";
+        DrawTextC(g, label, fNav, T.text, RectF(row.X + 44, row.Y + 4, row.Width - 170, 20), 0, true);
+        DrawTextC(g, FormatNum(total), fTitle, T.accent,
+                  RectF(row.X + row.Width - 118, row.Y + 3, 106, 22), 2, true);
+
+        int pct = grand > 0 ? (int)((total * 100) / grand) : 0;
+        DrawTextC(g, FormatNum(as.keys) + L" keys · " + FormatNum(as.clicks) + L" clicks  ·  " +
+                         std::to_wstring(pct) + L"% of all",
+                  fCap, T.muted, RectF(row.X + 44, row.Y + 24, row.Width - 60, 16), 0, true);
+        ry += rowH;
+    }
+}
+
+// ---- view 4: personal records + lab shortcut ----
+static void DrawHistRecords(Graphics* g, const RectF& A) {
+    REAL gap = 14, h1 = 176;
+    REAL w3 = (A.Width - 2 * gap) / 3;
+    struct Rec { const wchar_t* lab; long long val; const wchar_t* sub; Color c; };
+    Rec r1[3] = {
+        {L"BEST CPS", g_records.bestCps, L"peak left clicks in any 1-second window", T.ms1},
+        {L"BEST · 10 SECONDS", g_records.bestClicks10s, L"peak left clicks in any 10-second window", T.ms2},
+        {L"BEST APM", g_records.bestApm, L"peak actions (keys + clicks) per minute", T.kb1},
+    };
+    for (int i = 0; i < 3; i++) {
+        RectF r(A.X + i * (w3 + gap), A.Y, w3, h1);
+        HistCard(g, r);
+        DrawTextC(g, r1[i].lab, fLabel, T.muted, RectF(r.X + 16, r.Y + 16, r.Width - 32, 18), 0, true);
+        bool has = r1[i].val > 0;
+        DrawTextC(g, has ? FormatNum(r1[i].val) : L"—", fValue,
+                  has ? r1[i].c : T.muted, RectF(r.X + 12, r.Y + 46, r.Width - 24, 46), 0, true);
+        DrawTextC(g, has ? L"record held" : L"no record yet", fCap, has ? T.accent : T.muted,
+                  RectF(r.X + 16, r.Y + 104, r.Width - 32, 16), 0, true);
+        DrawTextC(g, r1[i].sub, fSub, T.muted, RectF(r.X + 16, r.Y + 130, r.Width - 32, 34), 0, false);
+    }
+
+    REAL y2 = A.Y + h1 + gap, h2 = 176;
+    REAL w2 = (A.Width - gap) / 2;
+    {
+        RectF r(A.X, y2, w2, h2);
+        HistCard(g, r);
+        DrawTextC(g, L"CLICK TEST · 5 SECONDS", fLabel, T.muted, RectF(r.X + 16, r.Y + 16, r.Width - 32, 18), 0, true);
+        bool has = g_records.clickTest > 0;
+        DrawTextC(g, has ? FormatNum(g_records.clickTest) : L"—", fValue, has ? T.ms1 : T.muted,
+                  RectF(r.X + 12, r.Y + 46, r.Width - 24, 46), 0, true);
+        DrawTextC(g, has ? L"clicks in the best full run" : L"run it in the Lab to set a record",
+                  fCap, has ? T.accent : T.muted, RectF(r.X + 16, r.Y + 104, r.Width - 32, 16), 0, true);
+        std::wstring avg = g_clickTest.runs > 0
+            ? L"average of " + std::to_wstring(g_clickTest.runs) + L" runs: " +
+ std::to_wstring(g_clickTest.total / g_clickTest.runs) + L" clicks"
+            : L"no completed runs yet";
+        DrawTextC(g, avg, fSub, T.muted, RectF(r.X + 16, r.Y + 130, r.Width - 32, 34), 0, false);
+    }
+    {
+        RectF r(A.X + w2 + gap, y2, w2, h2);
+        HistCard(g, r);
+        DrawTextC(g, L"TYPING TEST · 5 SECONDS", fLabel, T.muted, RectF(r.X + 16, r.Y + 16, r.Width - 32, 18), 0, true);
+        bool has = g_records.typeTest > 0;
+        DrawTextC(g, has ? FormatNum(g_records.typeTest) : L"—", fValue, has ? T.kb1 : T.muted,
+                  RectF(r.X + 12, r.Y + 46, r.Width - 24, 46), 0, true);
+        DrawTextC(g, has ? L"keys in the best full run" : L"run it in the Lab to set a record",
+                  fCap, has ? T.accent : T.muted, RectF(r.X + 16, r.Y + 104, r.Width - 32, 16), 0, true);
+        std::wstring avg = g_typeTest.runs > 0
+            ? L"average of " + std::to_wstring(g_typeTest.runs) + L" runs: " +
+              std::to_wstring(g_typeTest.total / g_typeTest.runs) + L" keys"
+            : L"no completed runs yet";
+        DrawTextC(g, avg, fSub, T.muted, RectF(r.X + 16, r.Y + 130, r.Width - 32, 34), 0, false);
+    }
+
+    // shortcut to the lab
+    REAL y3 = y2 + h2 + gap;
+    RectF btn(A.X, y3 + 34, 260, 48);
+    bool hv = Hover(btn);
+    FillRound(g, btn, 13, hv ? T.accent : T.accentSoft);
+    StrokeRound(g, btn, 13, LerpColor(T.accent, T.accent2, hv ? 1.0f : 0.0f), 1.6f);
+    DrawTextC(g, L"Open CPS & Typing Lab", fBtn, hv ? Color(255, 255, 255, 255) : T.accent, btn);
+    AddHot(btn, H_HIST_LAB);
+    DrawTextC(g, L"Try the 5-second tests — every run updates the records above.",
+              fSub, T.muted, RectF(A.X + 284, y3 + 40, A.Width - 284, 36), 0, true);
+}
+
+// ================= history tab =================
+static void DrawHistory(Graphics* g, const RectF& area) {
+    DrawTextC(g, L"History", fHead, T.text, RectF(area.X + 28, area.Y + 20, 240, 34), 0, true);
+    DrawTextC(g, L"Trends, records and per-app stats — pick a section below", fSub, T.muted,
+              RectF(area.X + 28, area.Y + 56, 480, 20), 0, true);
+
+    // segmented control (5 sections)
+    const wchar_t* segs[5] = {L"Overview", L"Daily", L"Hourly", L"Apps", L"Records"};
+    REAL segW = 448, segH = 38;
+    RectF seg(area.X + area.Width - 28 - segW, area.Y + 22, segW, segH);
+    FillRound(g, seg, 12, T.cap);
+    StrokeRound(g, seg, 12, T.capBorder);
+    REAL pw = (seg.Width - 6) / 5;
+    RectF pill(seg.X + 3 + pw * g_histSegAnim, seg.Y + 3, pw, seg.Height - 6);
+    FillRoundGrad(g, pill, 9, T.kb1, T.kb2);
+    for (int i = 0; i < 5; i++) {
+        RectF sb(seg.X + 3 + pw * i, seg.Y + 3, pw, seg.Height - 6);
+        float on = 1.0f - Clamp01(fabsf(g_histSegAnim - (float)i));
+        DrawTextC(g, segs[i], fBtn, LerpColor(T.muted, Color(255, 255, 255, 255), on), sb);
+        AddHot(sb, H_HIST0 + i);
+    }
+
+    RectF A(area.X + 28, area.Y + 84, area.Width - 56, area.Height - 84 - 16);
+    if (g_histView == 1) DrawHistDaily(g, A);
+    else if (g_histView == 2) DrawHistHourly(g, A);
+    else if (g_histView == 3) DrawHistApps(g, A);
+    else if (g_histView == 4) DrawHistRecords(g, A);
+    else DrawHistOverview(g, A);
 }
 
 // ================= lab (CPS / typing / game HUD) =================
@@ -2045,7 +2362,7 @@ static void DrawOverlayTab(Graphics* g, const RectF& area) {
 // ================= settings =================
 static void DrawSettings(Graphics* g, const RectF& area) {
     DrawTextC(g, L"Settings", fHead, T.text, RectF(area.X + 28, area.Y + 20, 300, 34), 0, true);
-    DrawTextC(g, L"Customize appearance, Windows startup, and tray behavior", fSub, T.muted, RectF(area.X + 28, area.Y + 56, 440, 20), 0, true);
+    DrawTextC(g, L"Customize appearance, Windows startup, tray behavior and updates", fSub, T.muted, RectF(area.X + 28, area.Y + 56, 520, 20), 0, true);
 
     struct Row { const wchar_t* t; const wchar_t* d; int id; };
     Row rows[] = {
@@ -2135,8 +2452,20 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     DrawTextC(g, L"Open data folder", fBtn, LerpColor(T.accent, T.text, g_btnHover[1] * 0.4f), b2);
     AddHot(b2, H_OPENFOLDER);
 
-    DrawTextC(g, L"Data file (persists across updates): " + DataDir() + L"\\data.json", fSmall, T.muted, RectF(area.X + 28, by + 62, area.Width - 56, 18), 0, true);
-    DrawTextC(g, L"KeyMouse Counter v" KMC_VERSION L" — live counters, history, per-app stats, CPS lab, floating 2D overlay and auto updates.", fSmall, T.muted, RectF(area.X + 28, by + 82, area.Width - 56, 18), 0, true);
+    // manual update check — always available, even with auto-update off
+    RectF b3(area.X + 28 + 438, by, 216, 44);
+    bool checking = (g_updCheckTick != 0 && GetTickCount() - g_updCheckTick < 8000);
+    FillRound(g, b3, 12, LerpColor(WithAlpha(T.accent, 30), WithAlpha(T.accent, 64), g_btnHover[2]));
+    StrokeRound(g, b3, 12, WithAlpha(T.accent, (BYTE)(90 + 80 * g_btnHover[2])), 1.2f);
+    DrawTextC(g, checking ? L"Checking GitHub…" : L"Check for updates", fBtn,
+              LerpColor(T.accent, T.text, g_btnHover[2] * 0.4f), b3);
+    AddHot(b3, H_CHECKUPD);
+    DrawTextC(g, checking ? L"Looking for a newer release on GitHub…"
+                          : L"Manual check — compares v" KMC_VERSION L" against the latest GitHub release",
+              fSmall, T.muted, RectF(area.X + 28, by + 50, 430, 18), 0, true);
+
+    DrawTextC(g, L"Data file (persists across updates): " + DataDir() + L"\\data.json", fSmall, T.muted, RectF(area.X + 28, by + 74, area.Width - 56, 18), 0, true);
+    DrawTextC(g, L"KeyMouse Counter v" KMC_VERSION L" — live counters, history, per-app stats, CPS lab, floating 2D overlay and auto updates.", fSmall, T.muted, RectF(area.X + 28, by + 94, area.Width - 56, 18), 0, true);
 }
 
 // ================= paint =================
@@ -2337,6 +2666,18 @@ void UiMouseDown(POINT pt) {
                     ShellExecuteW(nullptr, L"open", DataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
                 case H_SCOPE0: g_scope = 0; break;
                 case H_SCOPE1: g_scope = 1; break;
+                case H_HIST0: case H_HIST1: case H_HIST2: case H_HIST3: case H_HIST4:
+                    g_histView = id - H_HIST0;
+                    break;
+                case H_HIST_LAB:
+                    g_tab = 3;
+                    g_scroll = g_scrollTarget = 0.0f;
+                    g_pageAnim = 0.0f;
+                    break;
+                case H_CHECKUPD:
+                    g_updCheckTick = GetTickCount();
+                    UpdaterCheckNow();
+                    break;
 
                 case H_OV_ENABLE:
                     g_settings.overlayEnabled = !g_settings.overlayEnabled;
