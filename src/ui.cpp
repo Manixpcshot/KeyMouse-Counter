@@ -56,7 +56,7 @@ static int g_colorTarget = 0; // 0=active, 1=keycap, 2=text, 3=backdrop
 static float g_curHue = 238.0f;
 static float g_curShade = 0.65f; // 0=black, 0.5=vivid, 1=white
 static int g_activeSlider = -1;
-static RECT g_sliderRects[5]{}; // hue, shade, scale, keyOp, bgOp
+static RECT g_sliderRects[6]{}; // hue, shade, scale, keyOp, bgOp, daily goal
 
 // ---------------- animation state ----------------
 static float g_time = 0.0f;
@@ -68,6 +68,7 @@ static float g_scopeAnim = 0.0f;
 static int g_histView = 0;           // History tab: 0 overview … 4 records
 static float g_histSegAnim = 0.0f;   // eased position of the History pill
 static DWORD g_updCheckTick = 0;     // Settings: manual-check "Checking…" feedback
+static float g_goalAnim = 0.0f;      // eased daily-goal progress bar
 static float g_ovBgAnim = 0.0f;
 
 static float g_cardHover[4] = {0, 0, 0, 0};
@@ -97,7 +98,7 @@ static float g_togAnim[5] = {1, 0, 0, 1, 1};
 static float g_ovTogEnable = 1.0f;
 static float g_ovTogLock = 0.0f;
 static float g_ovTogMouse = 1.0f;
-static float g_rowHover[5] = {0};
+static float g_rowHover[6] = {0};
 static float g_titleHover[3] = {0};
 static float g_btnHover[3] = {0};
 static float g_resetAnim = 0.0f;
@@ -115,11 +116,13 @@ enum {
     H_HIST0, H_HIST1, H_HIST2, H_HIST3, H_HIST4, // History segmented views
     H_HIST_LAB,                                  // Records view → CPS/typing lab
     H_CHECKUPD,                                  // Settings → manual update check
+    H_GOALSET,                                   // Dashboard goal card → Settings
+    H_EXPORTCSV,                                 // Records view → export CSV
     H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH, H_OV_MOUSE,
     H_OV_PRESET0, H_OV_PRESET1, H_OV_PRESET2, H_OV_PRESET3, H_OV_PRESET4,
     H_OV_CTARGET0, H_OV_CTARGET1, H_OV_CTARGET2, H_OV_CTARGET3,
     H_OV_BG0, H_OV_BG1, H_OV_BG2,
-    H_SLIDER_HUE, H_SLIDER_VAL, H_SLIDER_SCALE, H_SLIDER_KOP, H_SLIDER_BOP,
+    H_SLIDER_HUE, H_SLIDER_VAL, H_SLIDER_SCALE, H_SLIDER_KOP, H_SLIDER_BOP, H_SLIDER_GOAL,
     H_OV_SWATCH_BASE = 200,
     H_THEME_SW_BASE = 300, // 300..305 = Settings theme swatches
     H_OV_KEY_BASE = 1000
@@ -585,6 +588,13 @@ bool UiTick(float dt) {
     }
     g_scopeAnim = ExpEase(g_scopeAnim, g_scope ? 1.0f : 0.0f, 14.0f, dt);
     g_histSegAnim = ExpEase(g_histSegAnim, (float)g_histView, 16.0f, dt);
+    {
+        long long tk = 0;
+        for (int i = 0; i < 24; i++) tk += g_histHourKeys[i];
+        float gt = g_settings.dailyGoal > 0
+            ? Clamp01((float)((double)tk / (double)g_settings.dailyGoal)) : 0.0f;
+        g_goalAnim = ExpEase(g_goalAnim, gt, 6.0f, dt);
+    }
     g_ovBgAnim = ExpEase(g_ovBgAnim, (float)g_settings.overlayBgMode, 14.0f, dt);
     g_navPillY = ExpEase(g_navPillY, (float)(TITLE_H + 16 + g_tab * 52), 16.0f, dt);
 
@@ -664,18 +674,18 @@ bool UiTick(float dt) {
         }
         if (g_tab == 5) {
             REAL cardX = areaX + 28, cardY = areaY + 86, cardW = areaW - 56;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 6; i++) {
                 RectF row(cardX + 8, cardY + 8 + i * 68, cardW - 16, 66);
                 g_rowHover[i] = ExpEase(g_rowHover[i], Hover(row) ? 1.0f : 0.0f, 15.0f, dt);
             }
-            REAL by = cardY + 5 * 68 + 16 + 20;
+            REAL by = cardY + 6 * 68 + 16 + 20;
             RectF b1(areaX + 28, by, 205, 44), b2(areaX + 28 + 219, by, 205, 44),
                   b3(areaX + 28 + 438, by, 205, 44);
             g_btnHover[0] = ExpEase(g_btnHover[0], Hover(b1) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[1] = ExpEase(g_btnHover[1], Hover(b2) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[2] = ExpEase(g_btnHover[2], Hover(b3) ? 1.0f : 0.0f, 15.0f, dt);
         } else {
-            for (int i = 0; i < 5; i++) g_rowHover[i] = 0.0f;
+            for (int i = 0; i < 6; i++) g_rowHover[i] = 0.0f;
             g_btnHover[0] = g_btnHover[1] = g_btnHover[2] = 0.0f;
         }
     }
@@ -1139,6 +1149,51 @@ static void DrawTopKeysCard(Graphics* g, const RectF& r) {
     DrawTextC(g, allTxt, fSmall, T.muted, RectF(r.X + 18, r.Y + r.Height - 30, r.Width - 36, 20), 0, true);
 }
 
+// daily goal bar (click → Settings)
+static void DrawGoalCard(Graphics* g, const RectF& r) {
+    long long tk = 0;
+    for (int i = 0; i < 24; i++) tk += g_histHourKeys[i];
+    const long long goal = g_settings.dailyGoal;
+    const bool on = goal > 0;
+    const bool done = on && tk >= goal;
+    const bool hv = Hover(r);
+    float breath = 0.5f + 0.5f * sinf(g_time * 1.4f);
+
+    DrawCardShadow(g, r, 16);
+    FillRound(g, r, 16, T.card);
+    Color brd = T.border;
+    if (done) brd = WithAlpha(T.green, (BYTE)(90 + 120 * breath));
+    else if (hv) brd = LerpColor(T.border, T.accent, 0.55f);
+    StrokeRound(g, r, 16, brd, done ? 1.6f : 1.0f);
+
+    DrawTextC(g, L"DAILY GOAL", fLabel, done ? T.green : (on ? T.muted : T.accent),
+              RectF(r.X + 16, r.Y, 110, r.Height), 0, true);
+
+    REAL bx = r.X + 130, bw = r.Width - 130 - 246 - 12;
+    RectF track(bx, r.Y + r.Height / 2 - 5, bw, 10);
+    FillRound(g, track, 5, T.trackOff);
+    if (g_goalAnim > 0.01f) {
+        RectF fillR(track.X, track.Y, std::max(10.0f, track.Width * g_goalAnim), track.Height);
+        if (done) FillRoundGrad(g, fillR, 5, T.green, T.kb2, false);
+        else FillRoundGrad(g, fillR, 5, T.kb1, T.kb2, false);
+    }
+
+    std::wstring val;
+    Color vc;
+    if (!on) {
+        val = L"Off — click to set a daily goal";
+        vc = T.muted;
+    } else {
+        long long pct = std::min(100LL, (tk * 100) / goal);
+        val = (done ? std::wstring(L"✓ ") : std::wstring()) +
+              FormatNum(tk) + L" / " + FormatNum(goal) + L" keys · " +
+              std::to_wstring(pct) + L"%";
+        vc = done ? T.green : T.text;
+    }
+    DrawTextC(g, val, fCap, vc, RectF(r.X + r.Width - 246, r.Y, 230, r.Height), 2, true);
+    AddHot(r, H_GOALSET);
+}
+
 static void DrawDashboard(Graphics* g, const RectF& area) {
     DrawTextC(g, L"Dashboard", fHead, T.text, RectF(area.X + 28, area.Y + 20, 280, 34), 0, true);
     DrawTextC(g, L"Real-time keyboard & mouse telemetry since launch", fSub, T.muted, RectF(area.X + 28, area.Y + 56, 380, 20), 0, true);
@@ -1152,7 +1207,7 @@ static void DrawDashboard(Graphics* g, const RectF& area) {
     }
 
     REAL cx = area.X + 28, cy = area.Y + 92;
-    REAL cw = (area.Width - 56 - 16) / 2, ch = 154;
+    REAL cw = (area.Width - 56 - 16) / 2, ch = 144;
     StatCard(g, 0, RectF(cx, cy, cw, ch), L"KEYBOARD PRESSES",
              FormatNum((long long)llround(g_dispKeys)),
              FormatNum((long long)g_session.perKey.size()) + L" distinct keys pressed",
@@ -1173,7 +1228,9 @@ static void DrawDashboard(Graphics* g, const RectF& area) {
              L"total cursor travel",
              T.dt1, T.dt2, g_cardHover[3], g_cardPulse[3]);
 
-    REAL by = cy + 2 * ch + 32;
+    REAL gy = cy + 2 * ch + 16;
+    DrawGoalCard(g, RectF(cx, gy, area.Width - 56, 44));
+    REAL by = gy + 44 + 16;
     REAL bh = area.Y + area.Height - by - 22;
     REAL leftW = (area.Width - 56 - 16) * 0.61f;
     REAL rightW = (area.Width - 56 - 16) - leftW;
@@ -1857,8 +1914,16 @@ static void DrawHistRecords(Graphics* g, const RectF& A) {
     StrokeRound(g, btn, 13, LerpColor(T.accent, T.accent2, hv ? 1.0f : 0.0f), 1.6f);
     DrawTextC(g, L"Open CPS & Typing Lab", fBtn, hv ? Color(255, 255, 255, 255) : T.accent, btn);
     AddHot(btn, H_HIST_LAB);
-    DrawTextC(g, L"Try the 5-second tests — every run updates the records above.",
-              fSub, T.muted, RectF(A.X + 284, y3 + 62, A.Width - 284, 36), 0, true);
+
+    RectF btn2(A.X + 274, y3 + 56, 200, 48);
+    bool hv2 = Hover(btn2);
+    FillRound(g, btn2, 13, hv2 ? T.hover : T.cap);
+    StrokeRound(g, btn2, 13, hv2 ? T.accent : T.capBorder, 1.4f);
+    DrawTextC(g, L"Export CSV", fBtn, hv2 ? T.accent : T.text, btn2);
+    AddHot(btn2, H_EXPORTCSV);
+
+    DrawTextC(g, L"Runs update your records · CSV exports all your data",
+              fSub, T.muted, RectF(A.X + 488, y3 + 62, A.Width - 488, 36), 0, true);
 }
 
 // ================= history tab =================
@@ -2381,14 +2446,15 @@ static void DrawSettings(Graphics* g, const RectF& area) {
         {L"Start minimized", L"Start silently in the system tray", H_TOG_STARTMIN},
         {L"Close to tray", L"Closing the window keeps counting in the background", H_TOG_CLOSETRAY},
         {L"Auto update", L"Check GitHub for new versions and install in one click", H_TOG_AUTOUPD},
+        {L"Daily goal", L"Keys per day — progress shown on the Dashboard", 0},
     };
 
-    RectF card(area.X + 28, area.Y + 86, area.Width - 56, 5 * 68 + 16);
+    RectF card(area.X + 28, area.Y + 86, area.Width - 56, 6 * 68 + 16);
     DrawCardShadow(g, card, 16);
     FillRound(g, card, 16, T.card);
     StrokeRound(g, card, 16, T.border);
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         RectF row(card.X + 8, card.Y + 8 + i * 68, card.Width - 16, 66);
         if (g_rowHover[i] > 0.01f) FillRound(g, row, 12, WithAlpha(T.hover, (BYTE)(190 * g_rowHover[i])));
 
@@ -2423,6 +2489,18 @@ static void DrawSettings(Graphics* g, const RectF& area) {
                 }
                 AddHot(sw, H_THEME_SW_BASE + s);
             }
+        } else if (i == 5) {
+            // daily goal slider (0 = off)
+            DrawTextC(g, L"Daily goal", fNav, T.text, RectF(row.X + 14, row.Y + 6, row.Width - 220, 22), 0, true);
+            std::wstring gv = g_settings.dailyGoal > 0
+                ? FormatNum(g_settings.dailyGoal) + L" keys / day"
+                : L"Off";
+            DrawTextC(g, gv, fCap, g_settings.dailyGoal > 0 ? T.accent : T.muted,
+                      RectF(row.X + row.Width - 210, row.Y + 8, 196, 20), 2, true);
+            DrawTextC(g, L"Progress bar on the Dashboard — slide to the far left to disable",
+                      fSub, T.muted, RectF(row.X + 14, row.Y + 28, row.Width - 40, 18), 0, true);
+            DrawSlider(g, RectF(row.X + 14, row.Y + 48, row.Width - 28, 10),
+                       (float)((double)g_settings.dailyGoal / 100000.0), T.kb1, 5, H_SLIDER_GOAL);
         } else {
             DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, row.Width - 90, 22), 0, true);
             DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, row.Width - 90, 20), 0, true);
@@ -2430,7 +2508,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
             DrawToggle(g, tog, g_togAnim[i]);
         }
         AddHot(row, rows[i].id);
-        if (i < 4) {
+        if (i < 5) {
             Pen pen(T.border, 1.f);
             g->DrawLine(&pen, PointF(row.X + 14, row.Y + 67.5f), PointF(row.X + row.Width - 14, row.Y + 67.5f));
         }
@@ -2537,6 +2615,7 @@ static void ApplySliderAt(int sliderId, int mouseX) {
     else if (sliderId == H_SLIDER_SCALE) idx = 2;
     else if (sliderId == H_SLIDER_KOP) idx = 3;
     else if (sliderId == H_SLIDER_BOP) idx = 4;
+    else if (sliderId == H_SLIDER_GOAL) idx = 5;
     if (idx < 0) return;
 
     const RECT& r = g_sliderRects[idx];
@@ -2555,6 +2634,12 @@ static void ApplySliderAt(int sliderId, int mouseX) {
         g_settings.overlayKeyOpacity = 0.25f + t * (1.0f - 0.25f);
     } else if (idx == 4) {
         g_settings.overlayBgOpacity = 0.05f + t * (1.0f - 0.05f);
+    } else if (idx == 5) {
+        // daily goal: 0 .. 100,000 keys/day in steps of 500 (0 = off)
+        long long v = (long long)((t * 100000.0 / 500.0) + 0.5) * 500;
+        g_settings.dailyGoal = std::min((long long)100000, std::max((long long)0, v));
+        g_dirty = true;
+        return;
     }
     g_dirty = true;
     OverlaySyncSettings();
@@ -2688,6 +2773,14 @@ void UiMouseDown(POINT pt) {
                     g_updCheckTick = GetTickCount();
                     UpdaterCheckNow();
                     break;
+                case H_GOALSET:
+                    g_tab = 5;
+                    g_scroll = g_scrollTarget = 0.0f;
+                    g_pageAnim = 0.0f;
+                    break;
+                case H_EXPORTCSV:
+                    ExportCsv();
+                    break;
 
                 case H_OV_ENABLE:
                     g_settings.overlayEnabled = !g_settings.overlayEnabled;
@@ -2711,6 +2804,7 @@ void UiMouseDown(POINT pt) {
                     g_settings.overlayBgMode = id - H_OV_BG0;
                     OverlaySyncSettings(); g_dirty = true; SaveAll(); break;
                 case H_SLIDER_HUE: case H_SLIDER_VAL: case H_SLIDER_SCALE: case H_SLIDER_KOP: case H_SLIDER_BOP:
+                case H_SLIDER_GOAL:
                     g_activeSlider = id;
                     SetCapture(g_hwnd);
                     ApplySliderAt(id, pt.x);
