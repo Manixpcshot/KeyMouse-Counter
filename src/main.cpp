@@ -121,6 +121,10 @@ static void DrainHookEvents() {
                 POINT pt{ev.x, ev.y};
                 TrackerOnClick(id, pt);
                 UiNotifyActivity(ACT_CLICK, id);
+                // light the overlay mouse buttons (and LMB/RMB keycaps)
+                static const int ovBtn[6] = {0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON,
+                                            VK_XBUTTON1, VK_XBUTTON2};
+                if (id >= 1 && id <= 5) OverlayKeyEvent(ovBtn[id], true);
                 break;
             }
             case EV_BTNUP:
@@ -131,6 +135,7 @@ static void DrainHookEvents() {
                 g_session.wheel += n; g_totals.wheel += n;
                 g_dirty = true;
                 UiNotifyActivity(ACT_WHEEL, (int)n);
+                OverlayWheelPulse();
                 break;
             }
         }
@@ -186,10 +191,21 @@ static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
                 PushEv(ev);
                 break;
             }
+            case WM_MBUTTONUP: {
+                HookEv ev{}; ev.type = EV_BTNUP; ev.ovk = (short)VK_MBUTTON;
+                PushEv(ev);
+                break;
+            }
             case WM_XBUTTONDOWN: {
                 HookEv ev{}; ev.type = EV_CLICK;
                 ev.id = (m->flags & XBUTTON2) ? 5 : 4;
                 ev.x = m->pt.x; ev.y = m->pt.y;
+                PushEv(ev);
+                break;
+            }
+            case WM_XBUTTONUP: {
+                HookEv ev{}; ev.type = EV_BTNUP;
+                ev.ovk = (short)((m->flags & XBUTTON2) ? VK_XBUTTON2 : VK_XBUTTON1);
                 PushEv(ev);
                 break;
             }
@@ -204,8 +220,13 @@ static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
             case WM_MOUSEMOVE:
                 if (g_havePt) {
                     double dx = m->pt.x - g_lastPt.x, dy = m->pt.y - g_lastPt.y;
-                    long long d = (long long)sqrt(dx * dx + dy * dy);
-                    if (d > 0) InterlockedAdd64(&g_pendingDist, d);
+                    double dist = sqrt(dx * dx + dy * dy);
+                    // A jump >1000px in a single event is a cursor warp
+                    // (SetCursorPos / window snap / game camera), not real motion.
+                    if (dist > 0.0 && dist <= 1000.0) {
+                        long long d = (long long)(dist + 0.5);
+                        if (d > 0) InterlockedAdd64(&g_pendingDist, d);
+                    }
                 }
                 g_lastPt = m->pt; g_havePt = true;
                 break;

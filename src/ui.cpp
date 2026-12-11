@@ -96,6 +96,7 @@ static float g_maxScroll = 0.0f;
 static float g_togAnim[5] = {1, 0, 0, 1, 1};
 static float g_ovTogEnable = 1.0f;
 static float g_ovTogLock = 0.0f;
+static float g_ovTogMouse = 1.0f;
 static float g_rowHover[5] = {0};
 static float g_titleHover[3] = {0};
 static float g_btnHover[3] = {0};
@@ -114,7 +115,7 @@ enum {
     H_HIST0, H_HIST1, H_HIST2, H_HIST3, H_HIST4, // History segmented views
     H_HIST_LAB,                                  // Records view → CPS/typing lab
     H_CHECKUPD,                                  // Settings → manual update check
-    H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH,
+    H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH, H_OV_MOUSE,
     H_OV_PRESET0, H_OV_PRESET1, H_OV_PRESET2, H_OV_PRESET3, H_OV_PRESET4,
     H_OV_CTARGET0, H_OV_CTARGET1, H_OV_CTARGET2, H_OV_CTARGET3,
     H_OV_BG0, H_OV_BG1, H_OV_BG2,
@@ -514,6 +515,7 @@ void UiInit() {
     g_togAnim[4] = g_settings.updateAuto ? 1.0f : 0.0f;
     g_ovTogEnable = g_settings.overlayEnabled ? 1.0f : 0.0f;
     g_ovTogLock = g_settings.overlayClickThrough ? 1.0f : 0.0f;
+    g_ovTogMouse = g_settings.overlayMouse ? 1.0f : 0.0f;
     g_ovBgAnim = (float)g_settings.overlayBgMode;
     g_navPillY = (REAL)(TITLE_H + 16);
     SyncHueShadeFromTarget();
@@ -624,6 +626,7 @@ bool UiTick(float dt) {
     for (int i = 0; i < 5; i++) g_togAnim[i] = ExpEase(g_togAnim[i], tvals[i] ? 1.0f : 0.0f, 16.0f, dt);
     g_ovTogEnable = ExpEase(g_ovTogEnable, g_settings.overlayEnabled ? 1.0f : 0.0f, 16.0f, dt);
     g_ovTogLock   = ExpEase(g_ovTogLock, g_settings.overlayClickThrough ? 1.0f : 0.0f, 16.0f, dt);
+    g_ovTogMouse  = ExpEase(g_ovTogMouse, g_settings.overlayMouse ? 1.0f : 0.0f, 16.0f, dt);
     g_hudTogAnim  = ExpEase(g_hudTogAnim, g_settings.hudEnabled ? 1.0f : 0.0f, 16.0f, dt);
 
     if (g_resetArmed && GetTickCount() - g_resetArmTick > 3000) g_resetArmed = false;
@@ -666,8 +669,8 @@ bool UiTick(float dt) {
                 g_rowHover[i] = ExpEase(g_rowHover[i], Hover(row) ? 1.0f : 0.0f, 15.0f, dt);
             }
             REAL by = cardY + 5 * 68 + 16 + 20;
-            RectF b1(areaX + 28, by, 210, 44), b2(areaX + 28 + 224, by, 200, 44),
-                  b3(areaX + 28 + 438, by, 216, 44);
+            RectF b1(areaX + 28, by, 205, 44), b2(areaX + 28 + 219, by, 205, 44),
+                  b3(areaX + 28 + 438, by, 205, 44);
             g_btnHover[0] = ExpEase(g_btnHover[0], Hover(b1) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[1] = ExpEase(g_btnHover[1], Hover(b2) ? 1.0f : 0.0f, 15.0f, dt);
             g_btnHover[2] = ExpEase(g_btnHover[2], Hover(b3) ? 1.0f : 0.0f, 15.0f, dt);
@@ -1264,12 +1267,12 @@ static void DrawMouseDiagram(Graphics* g, const RectF& card) {
 static void DrawDetails(Graphics* g, const RectF& area) {
     DrawTextC(g, L"Details", fHead, T.text, RectF(area.X + 28, area.Y + 20, 200, 34), 0, true);
 
-    RectF seg(area.X + area.Width - 28 - 200, area.Y + 22, 200, 34);
-    FillRound(g, seg, 11, T.cap);
-    StrokeRound(g, seg, 11, T.capBorder);
+    RectF seg(area.X + area.Width - 28 - 200, area.Y + 20, 200, 38);
+    FillRound(g, seg, 12, T.cap);
+    StrokeRound(g, seg, 12, T.capBorder);
     REAL halfW = (seg.Width - 6) / 2;
     RectF activePill(seg.X + 3 + halfW * g_scopeAnim, seg.Y + 3, halfW, seg.Height - 6);
-    FillRoundGrad(g, activePill, 8, T.kb1, T.kb2);
+    FillRoundGrad(g, activePill, 9, T.kb1, T.kb2);
 
     RectF s0(seg.X + 3, seg.Y + 3, halfW, seg.Height - 6);
     RectF s1(seg.X + 3 + halfW, seg.Y + 3, halfW, seg.Height - 6);
@@ -1848,14 +1851,14 @@ static void DrawHistRecords(Graphics* g, const RectF& A) {
 
     // shortcut to the lab
     REAL y3 = y2 + h2 + gap;
-    RectF btn(A.X, y3 + 34, 260, 48);
+    RectF btn(A.X, y3 + 56, 260, 48);
     bool hv = Hover(btn);
     FillRound(g, btn, 13, hv ? T.accent : T.accentSoft);
     StrokeRound(g, btn, 13, LerpColor(T.accent, T.accent2, hv ? 1.0f : 0.0f), 1.6f);
     DrawTextC(g, L"Open CPS & Typing Lab", fBtn, hv ? Color(255, 255, 255, 255) : T.accent, btn);
     AddHot(btn, H_HIST_LAB);
     DrawTextC(g, L"Try the 5-second tests — every run updates the records above.",
-              fSub, T.muted, RectF(A.X + 284, y3 + 40, A.Width - 284, 36), 0, true);
+              fSub, T.muted, RectF(A.X + 284, y3 + 62, A.Width - 284, 36), 0, true);
 }
 
 // ================= history tab =================
@@ -2120,8 +2123,15 @@ static void DrawSlider(Graphics* g, const RectF& r, float norm, const Color& fil
 }
 
 static void DrawOverlayTab(Graphics* g, const RectF& area) {
-    DrawTextC(g, L"2D Keyboard Overlay", fHead, T.text, RectF(area.X + 28, area.Y + 18, 320, 34), 0, true);
-    DrawTextC(g, L"Floating transparent 2D keyboard — drag anywhere or pin to top", fSub, T.muted, RectF(area.X + 28, area.Y + 52, 460, 20), 0, true);
+    DrawTextC(g, L"2D Keyboard & Mouse Overlay", fHead, T.text, RectF(area.X + 28, area.Y + 18, 400, 34), 0, true);
+    DrawTextC(g, L"Floating transparent keyboard & mouse — drag or pin", fSub, T.muted, RectF(area.X + 28, area.Y + 52, 410, 20), 0, true);
+
+    // Mouse panel toggle (top row, left of Top Center)
+    RectF mouseTog(area.X + area.Width - 28 - 170 - 16 - 52, area.Y + 25, 52, 26);
+    DrawTextC(g, L"Mouse Panel", fSmall, T.muted,
+              RectF(mouseTog.X - 82, area.Y + 28, 76, 20), 2, true);
+    DrawToggle(g, mouseTog, g_ovTogMouse);
+    AddHot(mouseTog, H_OV_MOUSE);
 
     // Top-right Reset Pos button + Master toggle
     RectF resetPosBtn(area.X + area.Width - 28 - 170, area.Y + 22, 102, 32);
@@ -2427,7 +2437,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     }
 
     REAL by = card.Y + card.Height + 20;
-    RectF b1(area.X + 28, by, 210, 44), b2(area.X + 28 + 224, by, 200, 44);
+    RectF b1(area.X + 28, by, 205, 44), b2(area.X + 28 + 219, by, 205, 44);
 
     Color b1Fill = LerpColor(WithAlpha(T.danger, (BYTE)(24 * g_btnHover[0])), T.danger, g_resetAnim);
     FillRound(g, b1, 12, b1Fill);
@@ -2453,7 +2463,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     AddHot(b2, H_OPENFOLDER);
 
     // manual update check — always available, even with auto-update off
-    RectF b3(area.X + 28 + 438, by, 216, 44);
+    RectF b3(area.X + 28 + 438, by, 205, 44);
     bool checking = (g_updCheckTick != 0 && GetTickCount() - g_updCheckTick < 8000);
     FillRound(g, b3, 12, LerpColor(WithAlpha(T.accent, 30), WithAlpha(T.accent, 64), g_btnHover[2]));
     StrokeRound(g, b3, 12, WithAlpha(T.accent, (BYTE)(90 + 80 * g_btnHover[2])), 1.2f);
@@ -2686,6 +2696,9 @@ void UiMouseDown(POINT pt) {
                     OverlayResetPosition(); break;
                 case H_OV_CLICKTHROUGH:
                     g_settings.overlayClickThrough = !g_settings.overlayClickThrough;
+                    OverlaySyncSettings(); g_dirty = true; SaveAll(); break;
+                case H_OV_MOUSE:
+                    g_settings.overlayMouse = !g_settings.overlayMouse;
                     OverlaySyncSettings(); g_dirty = true; SaveAll(); break;
                 case H_OV_PRESET0: case H_OV_PRESET1: case H_OV_PRESET2: case H_OV_PRESET3: case H_OV_PRESET4:
                     ApplyOverlayPreset(id - H_OV_PRESET0);

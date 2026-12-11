@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.7"
+#define KMC_VERSION L"1.8"
 
 // updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
@@ -49,6 +49,7 @@ struct Settings {
     int overlayBgMode = 0; // 0=None (transparent), 1=Glass, 2=Solid
     float overlayBgOpacity = 0.48f;
     bool overlayClickThrough = false;
+    bool overlayMouse = true; // show the mouse panel inside the overlay
     uint32_t overlayActiveColor = 0xFF6366F1; // pressed key color
     uint32_t overlayKeyColor    = 0xFF181D29; // keycap base color
     uint32_t overlayTextColor   = 0xFFF1F5F9; // key label color
@@ -180,6 +181,7 @@ void OverlayInit();
 void OverlayDestroy();
 void OverlaySyncSettings();
 void OverlayResetPosition();
+void OverlayWheelPulse(); // scroll happened: flash the overlay wheel
 void OverlayKeyEvent(int vk, bool down);
 void OverlayTick(float dt);
 void OverlayRender();
