@@ -5,11 +5,13 @@ name: Build & Release
 # which is not reachable from the development sandbox — GitHub's own
 # runners are.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag (e.g. v1.3)"
-        required: true
+        required: false
         default: "v1.3"
 
 permissions:
@@ -41,9 +43,9 @@ jobs:
       - name: Create release and upload asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || github.ref_name }}
           NOTES: |
-            # KeyMouse Counter ${{ inputs.tag }}
+            # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
             نسخه جدید با ۴ قابلیت تازه — علاوه بر تمام امکانات قبلی (داشبورد زنده، Details، کیبورد شناور 2D، تم تاریک/روشن، استارتاپ ویندوز و Tray):
 
