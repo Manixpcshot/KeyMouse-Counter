@@ -152,25 +152,102 @@ std::wstring DataDir() {
 }
 static std::wstring DataFile() { return DataDir() + L"\\data.json"; }
 
-static bool ReadTextFile(const std::wstring& path, std::string& out) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+// Reads the whole file, retrying transient locks (antivirus/indexer) and
+// looping on ReadFile so a partial read can never be mistaken for the file.
+// *notFound is set only when the file genuinely does not exist.
+static bool ReadTextFile(const std::wstring& path, std::string& out, bool* notFound = nullptr) {
+    if (notFound) *notFound = false;
+    out.clear();
+    for (int attempt = 0; attempt < 4; attempt++) {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+                if (notFound) *notFound = true;
+                return false;
+            }
+            Sleep(40); // transient lock — try again
+            continue;
+        }
+        LARGE_INTEGER sz{};
+        if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0) { CloseHandle(h); return false; }
+        std::string buf;
+        buf.resize((size_t)sz.QuadPart);
+        size_t total = 0;
+        bool readErr = false;
+        while (total < buf.size()) {
+            DWORD rd = 0;
+            if (!ReadFile(h, &buf[total], (DWORD)(buf.size() - total), &rd, nullptr) || rd == 0) {
+                readErr = true;
+                break;
+            }
+            total += rd;
+        }
+        CloseHandle(h);
+        if (readErr) { Sleep(40); continue; } // torn read — retry from the top
+        out.swap(buf);
+        return true;
+    }
+    return false; // exists but repeatedly unreadable => caller must NOT overwrite
+}
+// Atomic replace: writes path.tmp first and only then swaps it in. A crash,
+// kill or full disk can never truncate/destroy the live data file.
+static bool WriteTextFile(const std::wstring& path, const std::string& data) {
+    std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER sz{};
-    GetFileSizeEx(h, &sz);
-    out.resize((size_t)sz.QuadPart);
-    DWORD rd = 0;
-    ReadFile(h, out.data(), (DWORD)out.size(), &rd, nullptr);
+    size_t total = 0;
+    bool ok = true;
+    while (total < data.size()) {
+        DWORD wr = 0;
+        if (!WriteFile(h, data.data() + total, (DWORD)(data.size() - total), &wr, nullptr) || wr == 0) {
+            ok = false;
+            break;
+        }
+        total += wr;
+    }
+    if (ok) FlushFileBuffers(h);
     CloseHandle(h);
-    out.resize(rd);
+    if (!ok || total != data.size()) { DeleteFileW(tmp.c_str()); return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
     return true;
 }
-static bool WriteTextFile(const std::wstring& path, const std::string& data) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD wr = 0;
-    WriteFile(h, data.data(), (DWORD)data.size(), &wr, nullptr);
-    CloseHandle(h);
-    return wr == data.size();
+
+// safe "65" -> 65 key parsing (never throws)
+static bool ParseVkKey(const std::string& s, int& out) {
+    if (s.empty() || s.size() > 6) return false;
+    long v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        v = v * 10 + (c - '0');
+        if (v > 65535) return false;
+    }
+    out = (int)v;
+    return true;
+}
+
+// Outcome of LoadAll — decides whether saving is allowed at all.
+enum LoadState {
+    LOAD_OK = 0,     // parsed fine (data.json.bak rotated)
+    LOAD_MISSING,    // no file yet: fresh install / empty file
+    LOAD_CORRUPT,    // file was damaged: preserved as data.json.corrupt
+    LOAD_BLOCKED,    // file exists but unreadable: saving disabled this session
+};
+static LoadState g_loadState = LOAD_MISSING;
+
+static bool TryParseRoot(const std::string& text, Json& root) {
+    if (text.empty()) return false;
+    Json j;
+    Parser ps{text.data(), text.data() + text.size()};
+    if (!ps.parse(j) || j.t != Json::OBJ) return false;
+    root = std::move(j);
+    return true;
 }
 
 // ================= load / save =================
@@ -178,19 +255,74 @@ void LoadAll() {
     ApplyOverlayPreset(0); // default 60% + arrows if no saved keys yet
 
     std::string text;
-    if (!ReadTextFile(DataFile(), text)) {
+    bool notFound = false;
+    bool readOk = ReadTextFile(DataFile(), text, &notFound);
+    Json root;
+    bool parsed = readOk && TryParseRoot(text, root);
+
+    if (!parsed && notFound) {
         // Migrate seamlessly from legacy LocalAppData location if present
         std::string legacy;
-        if (ReadTextFile(LegacyDataFile(), legacy)) {
+        bool legacyNF = false;
+        if (ReadTextFile(LegacyDataFile(), legacy, &legacyNF) && TryParseRoot(legacy, root)) {
+            WriteTextFile(DataFile(), legacy);
             text = legacy;
-            WriteTextFile(DataFile(), text);
-        } else {
-            return;
+            parsed = true;
         }
     }
-    Json root;
-    Parser ps{text.data(), text.data() + text.size()};
-    if (!ps.parse(root) || root.t != Json::OBJ) return;
+    if (!parsed) {
+        // Recover from the snapshot taken at the end of the previous launch
+        std::string bak;
+        bool bakNF = false;
+        if (ReadTextFile(DataFile() + L".bak", bak, &bakNF) && TryParseRoot(bak, root)) {
+            // Preserve the damaged original bytes before restoring the snapshot
+            if (GetFileAttributesW(DataFile().c_str()) != INVALID_FILE_ATTRIBUTES) {
+                const std::wstring corrupt = DataFile() + L".corrupt";
+                if (GetFileAttributesW(corrupt.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    MoveFileExW(corrupt.c_str(), (DataFile() + L".corrupt.old").c_str(),
+                                MOVEFILE_REPLACE_EXISTING);
+                MoveFileExW(DataFile().c_str(), corrupt.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+            WriteTextFile(DataFile(), bak); // restore the main file (best effort)
+            text = bak;
+            parsed = true;
+        }
+    }
+    if (!parsed) {
+        if (readOk && !text.empty()) {
+            // Damaged file: keep every byte for manual recovery and start fresh
+            const std::wstring corrupt = DataFile() + L".corrupt";
+            if (GetFileAttributesW(corrupt.c_str()) != INVALID_FILE_ATTRIBUTES)
+                MoveFileExW(corrupt.c_str(), (DataFile() + L".corrupt.old").c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+            MoveFileExW(DataFile().c_str(), corrupt.c_str(), MOVEFILE_REPLACE_EXISTING);
+            g_loadState = LOAD_CORRUPT;
+            {
+                std::wstring msg =
+                    L"فایل داده (data.json) خراب یا ناقص بود.\n"
+                    L"نسخهٔ موجود برای جلوگیری از از بین رفتن اطلاعات کنار گذاشته شد:\n" +
+                    DataDir() + L"\\data.json.corrupt\n\n"
+                    L"برنامه با دادهٔ خالی شروع می‌کند.";
+                MessageBoxW(nullptr, msg.c_str(), L"KeyMouse Counter",
+                            MB_OK | MB_ICONWARNING | MB_TOPMOST);
+            }
+        } else if (notFound || (readOk && text.empty())) {
+            g_loadState = LOAD_MISSING; // fresh install (or empty file)
+        } else {
+            g_loadState = LOAD_BLOCKED; // exists but unreadable — never overwrite it
+            MessageBoxW(nullptr,
+                        L"خواندن فایل داده ممکن نشد (احتمالاً برنامه یا آنتی‌ویروس "
+                        L"در حال استفاده از آن است).\n"
+                        L"برای جلوگیری از خراب شدن داده‌ها، ذخیره‌سازی تا اجرای بعدی "
+                        L"غیرفعال شد. لطفاً برنامه را ببندید و دوباره اجرا کنید.",
+                        L"KeyMouse Counter", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        }
+        return;
+    }
+
+    g_loadState = LOAD_OK;
+    // Rotate a recovery snapshot of the file we just loaded successfully
+    CopyFileW(DataFile().c_str(), (DataFile() + L".bak").c_str(), FALSE);
 
     if (auto* s = Get(root, "settings")) {
         // theme: new key first, fall back to the legacy dark/light flag
@@ -231,9 +363,15 @@ void LoadAll() {
         g_totals.wheel = GetLL(*t, "wheel");
         g_totals.distance = GetLL(*t, "distance");
         if (auto* pk = Get(*t, "perKey"))
-            for (auto& kv : pk->o) g_totals.perKey[std::stoi(kv.first)] = (long long)kv.second.n;
+            for (auto& kv : pk->o) {
+                int vk;
+                if (ParseVkKey(kv.first, vk)) g_totals.perKey[vk] = (long long)kv.second.n;
+            }
         if (auto* pm = Get(*t, "perMouse"))
-            for (auto& kv : pm->o) g_totals.perMouse[std::stoi(kv.first)] = (long long)kv.second.n;
+            for (auto& kv : pm->o) {
+                int id;
+                if (ParseVkKey(kv.first, id)) g_totals.perMouse[id] = (long long)kv.second.n;
+            }
     }
     if (auto* h = Get(root, "history")) {
         if (auto* td = Get(*h, "today"))
@@ -282,6 +420,9 @@ void LoadAll() {
 }
 
 void SaveAll() {
+    // If we could not read the data file at startup, saving now would
+    // permanently overwrite whatever is in it — refuse until a clean restart.
+    if (g_loadState == LOAD_BLOCKED) return;
     std::ostringstream os;
     os << "{\n  \"settings\": {\"dark\": " << ((g_settings.theme != 1) ? "true" : "false")
        << ", \"theme\": " << g_settings.theme
