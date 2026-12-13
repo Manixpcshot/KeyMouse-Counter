@@ -16,13 +16,21 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.9"
+#define KMC_VERSION L"1.10"
 
-// updater messages handled by the main window (WM_APP+2 .. WM_APP+5)
+// updater messages handled by the main window (WM_APP+2 .. WM_APP+6)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
-#define WM_UPDATE_UPTODATE (WM_APP + 3) // manual check, already latest
+#define WM_UPDATE_UPTODATE (WM_APP + 3) // wparam=1 when manual; auto checks stay silent
 #define WM_UPDATE_FAILED   (WM_APP + 4) // wparam=1 => show error to the user
 #define WM_UPDATE_READY    (WM_APP + 5) // download done: replace exe and restart
+#define WM_UPDATE_PROGRESS (WM_APP + 6) // wparam=percent 0..99, lparam=bytes downloaded
+
+// custom GDI+ update dialog (prompt / progress / up-to-date / error)
+void UpdateDialogShowPrompt();
+void UpdateDialogShowUptodate();
+void UpdateDialogShowError();
+void UpdateDialogProgress(int percent, long long bytes);
+void UpdateDialogClose();
 
 // ---------------- settings & stats ----------------
 struct Settings {
@@ -192,6 +200,7 @@ float OverlayGetKeyAnim(int vk);
 
 // ---------------- UI ----------------
 void UiInit();
+const wchar_t* UiFontFamilyName(); // active UI family: embedded Vazirmatn (or Segoe UI fallback)
 void UiOnShow();
 bool UiTick(float dt); // returns true when the visuals changed (repaint needed)
 void UiNotifyActivity(int kind, int code);

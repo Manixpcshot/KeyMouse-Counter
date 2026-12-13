@@ -469,16 +469,18 @@ void OverlayRender() {
     }
 
     if (!showKb && !showMs) {
-        FontFamily fam(L"Segoe UI");
+        FontFamily fam(UiFontFamilyName());
         Font f(&fam, 10.5f * sc, FontStyleBold);
         OvFillRound(&g, RectF(4, 4, (REAL)W - 8, (REAL)H - 8), 10, Color(165, 20, 24, 34));
         SolidBrush tb(Color(230, 220, 226, 238));
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
         g.DrawString(L"No keys selected", -1, &f, RectF(0, 0, (REAL)W, (REAL)H), &sf, &tb);
     } else {
-        FontFamily fam(L"Segoe UI");
+        FontFamily fam(UiFontFamilyName());
         Font fBig(&fam, std::max(7.5f, 10.5f * sc), FontStyleBold);
         Font fSmall(&fam, std::max(6.5f, 8.8f * sc), FontStyleBold);
+        FontFamily segFam(L"Segoe UI"); // arrow glyphs (↑←↓→) only exist in the system font
+        Font fArrow(&segFam, std::max(7.5f, 10.5f * sc), FontStyleBold);
         StringFormat sf;
         sf.SetAlignment(StringAlignmentCenter);
         sf.SetLineAlignment(StringAlignmentCenter);
@@ -530,7 +532,8 @@ void OverlayRender() {
                 Color tc = LerpC(txtCol, Color(255, 255, 255, 255), anim * 0.65f);
                 SolidBrush tb(tc);
                 bool isLong = wcslen(kd->label) > 2;
-                g.DrawString(kd->label, -1, isLong ? &fSmall : &fBig, face, &sf, &tb);
+                Font* useF = (kd->label[0] > 127) ? &fArrow : (isLong ? &fSmall : &fBig);
+                g.DrawString(kd->label, -1, useF, face, &sf, &tb);
 
                 x += kw;
             }
