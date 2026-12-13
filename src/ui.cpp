@@ -1,6 +1,7 @@
 #include "app.h"
 #include "icon_app.h"
 #include "icon_nav.h"
+#include "font_embed.h" // embedded Vazirmatn (SIL OFL) — Latin + Persian subset
 #include <wtypes.h>
 #include <gdiplus.h>
 #include <shellapi.h>
@@ -488,10 +489,36 @@ static void SetTheme(int idx) {
 
 // ================= fonts =================
 static FontFamily* g_fam = nullptr;
+static bool g_fontOk = false; // embedded Vazirmatn registered & usable
 static Font *fTitle, *fMark, *fNav, *fHead, *fLabel, *fValue, *fSub, *fSmall, *fBtn, *fCap, *fCapNum, *fBadge, *fKeyMini, *fSec, *fNum;
 
+const wchar_t* UiFontFamilyName() {
+    return g_fontOk ? kmcFontFamilyName : L"Segoe UI";
+}
+
 void UiInit() {
-    g_fam = new FontFamily(L"Segoe UI");
+    // Register the embedded Vazirmatn memory fonts (data stays valid for the
+    // whole process — the arrays in font_embed.h are static).
+    {
+        static bool memFontsAdded = false;
+        if (!memFontsAdded) {
+            memFontsAdded = true;
+            // AddFontMemResourceEx(buf, size, designvector-or-NULL, &count) —
+            // signature verified against Wine's gdi32 implementation.
+            DWORD n1 = 0, n2 = 0;
+            HANDLE h1 = AddFontMemResourceEx((PVOID)kmcFontRegular, (DWORD)kmcFontRegularLen,
+                                             nullptr, &n1);
+            HANDLE h2 = AddFontMemResourceEx((PVOID)kmcFontBold, (DWORD)kmcFontBoldLen,
+                                             nullptr, &n2);
+            (void)h1; (void)h2; (void)n1; (void)n2;
+        }
+    }
+    g_fam = new FontFamily(kmcFontFamilyName);
+    g_fontOk = (g_fam->GetLastStatus() == Ok);
+    if (!g_fontOk) { // never ship a broken UI — fall back to the system font
+        delete g_fam;
+        g_fam = new FontFamily(L"Segoe UI");
+    }
     fTitle   = new Font(g_fam, 14.5f, FontStyleBold);
     fMark    = new Font(g_fam, 13.5f, FontStyleBold);
     fNav     = new Font(g_fam, 13.5f, FontStyleRegular);
@@ -1073,7 +1100,9 @@ static void StatCard(Graphics* g, int idx, const RectF& r, const std::wstring& l
 static void DrawSparklineCard(Graphics* g, const RectF& r) {
     DrawCardShadow(g, r, 16);
     FillRound(g, r, 16, T.card);
-    StrokeRound(g, r, 16, T.border);
+    const bool hv = Hover(r);
+    StrokeRound(g, r, 16, hv ? LerpColor(T.border, T.accent, 0.55f) : T.border,
+                hv ? 1.4f : 1.0f);
 
     DrawTextC(g, L"LIVE ACTIVITY (30s)", fLabel, T.muted, RectF(r.X + 20, r.Y + 14, 220, 20), 0, true);
     float peak = 4.0f;
@@ -1121,7 +1150,9 @@ static void DrawSparklineCard(Graphics* g, const RectF& r) {
 static void DrawTopKeysCard(Graphics* g, const RectF& r) {
     DrawCardShadow(g, r, 16);
     FillRound(g, r, 16, T.card);
-    StrokeRound(g, r, 16, T.border);
+    const bool hv = Hover(r);
+    StrokeRound(g, r, 16, hv ? LerpColor(T.border, T.accent, 0.55f) : T.border,
+                hv ? 1.4f : 1.0f);
 
     DrawTextC(g, L"TOP KEYS", fLabel, T.muted, RectF(r.X + 18, r.Y + 14, r.Width - 36, 20), 0, true);
 
@@ -1185,12 +1216,26 @@ static void DrawGoalCard(Graphics* g, const RectF& r) {
         vc = T.muted;
     } else {
         long long pct = std::min(100LL, (tk * 100) / goal);
-        val = (done ? std::wstring(L"✓ ") : std::wstring()) +
-              FormatNum(tk) + L" / " + FormatNum(goal) + L" keys · " +
+        val = FormatNum(tk) + L" / " + FormatNum(goal) + L" keys · " +
               std::to_wstring(pct) + L"%";
         vc = done ? T.green : T.text;
     }
-    DrawTextC(g, val, fCap, vc, RectF(r.X + r.Width - 246, r.Y, 230, r.Height), 2, true);
+    RectF valBox(r.X + r.Width - 246, r.Y, 230, r.Height);
+    DrawTextC(g, val, fCap, vc, valBox, 2, true);
+    if (done) { // vector checkmark left of the value (Vazirmatn has no ✓ glyph)
+        StringFormat msf;
+        RectF m;
+        g->MeasureString(val.c_str(), -1, fCap, RectF(0, 0, 2000, 100), &msf, &m);
+        REAL s = 11.0f;
+        REAL cx = valBox.X + valBox.Width - m.Width - s - 7.0f;
+        REAL cy = r.Y + r.Height / 2 - s / 2;
+        PointF p[3] = {{cx, cy + s * 0.55f}, {cx + s * 0.36f, cy + s * 0.92f}, {cx + s, cy + s * 0.10f}};
+        GraphicsPath chk;
+        chk.AddLines(p, 3);
+        Pen pen(T.green, 2.1f);
+        pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+        g->DrawPath(&pen, &chk);
+    }
     AddHot(r, H_GOALSET);
 }
 
@@ -1471,7 +1516,9 @@ static void DrawLegendDot(Graphics* g, const RectF& r, const Color& c, const std
 static void HistCard(Graphics* g, const RectF& r) {
     DrawCardShadow(g, r, 16);
     FillRound(g, r, 16, T.card);
-    StrokeRound(g, r, 16, T.border);
+    const bool hv = Hover(r);
+    StrokeRound(g, r, 16, hv ? LerpColor(T.border, T.accent, 0.55f) : T.border,
+                hv ? 1.4f : 1.0f);
 }
 
 static std::wstring TruncName(const std::wstring& s, size_t n) {
@@ -1970,7 +2017,7 @@ static void DrawLab(Graphics* g, const RectF& area) {
     DrawTextC(g, L"CPS benchmarks, typing speed and the always-on-top Game HUD", fSub, T.muted,
               RectF(area.X + 28, area.Y + 56, 520, 20), 0, true);
 
-    FontFamily fam(L"Segoe UI");
+    FontFamily fam(UiFontFamilyName());
     Font fHuge(&fam, 40.0f, FontStyleBold);
 
     REAL LX = area.X + 28, LW = (area.Width - 56 - 16) / 2;
@@ -2096,7 +2143,7 @@ static void DrawLab(Graphics* g, const RectF& area) {
         swprintf(buf, 48, L"%d keys  ·  %.1f KPS live", g_typeTest.count, live);
         DrawTextC(g, buf, fSub, T.accent2, RectF(bState.X, bState.Y + 76, bState.Width, 20), 1, true);
         if (!focused) {
-            DrawTextC(g, L"⚠ Click this window first to capture keys", fSmall, T.danger,
+            DrawTextC(g, L"Click this window first to capture keys", fSmall, T.danger,
                       RectF(bState.X, bState.Y + 98, bState.Width, 18), 1, true);
         }
         DrawTestButton(g, bBtn, L"Cancel", H_TYPE_START);
@@ -2581,10 +2628,20 @@ void UiPaint(HDC hdc, const RECT& rc) {
     SolidBrush bg(T.bg);
     g.FillRectangle(&bg, RectF(0, 0, (REAL)W, (REAL)H));
 
-    SolidBrush g1(T.bgGlow1);
-    g.FillEllipse(&g1, RectF((REAL)SIDE_W - 60, (REAL)TITLE_H - 90, 420, 340));
-    SolidBrush g2(T.bgGlow2);
-    g.FillEllipse(&g2, RectF((REAL)W - 320, (REAL)H - 280, 380, 320));
+    // drifting, color-shifting background glows (animated with g_time)
+    {
+        const float t1 = g_time * 0.35f;
+        const float t2 = g_time * 0.27f + 1.7f;
+        const float mix = 0.5f + 0.5f * sinf(g_time * 0.5f); // slow swing toward accent
+        REAL g1x = (REAL)SIDE_W - 60 + sinf(t1) * 26.0f;
+        REAL g1y = (REAL)TITLE_H - 90 + cosf(t1 * 0.8f) * 18.0f;
+        REAL g2x = (REAL)W - 320 + cosf(t2) * 30.0f;
+        REAL g2y = (REAL)H - 280 + sinf(t2 * 0.9f) * 22.0f;
+        SolidBrush g1(LerpColor(T.bgGlow1, T.accent, 0.45f * mix));
+        g.FillEllipse(&g1, RectF(g1x, g1y, 420, 340));
+        SolidBrush g2(LerpColor(T.bgGlow2, T.accent2, 0.45f * (1.0f - mix)));
+        g.FillEllipse(&g2, RectF(g2x, g2y, 380, 320));
+    }
 
     DrawTitleBar(&g, W);
     DrawSidebar(&g, H);

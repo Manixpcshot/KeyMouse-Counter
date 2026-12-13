@@ -207,7 +207,7 @@ void HudRender() {
     HudFillRound(&g, panel, 14, bg);
     HudStrokeRound(&g, panel, 14, brd, 1.2f);
 
-    FontFamily fam(L"Segoe UI");
+    FontFamily fam(UiFontFamilyName());
     Font fHead(&fam, 11.0f, FontStyleBold);
     Font fBadge(&fam, 8.5f, FontStyleBold);
     Font fBig(&fam, 26.0f, FontStyleBold);

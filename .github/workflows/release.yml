@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.9)"
+        description: "Release tag (e.g. v1.10)"
         required: false
-        default: "v1.9"
+        default: "v1.10"
 
 permissions:
   contents: write
@@ -47,34 +47,37 @@ jobs:
           NOTES: |
             # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
-            نسخه‌ای با هدف روزانه و خروجی CSV — علاوه بر تمام امکانات قبلی (پنل موس شناور، مسافت دقیق، تاریخچه جدید، بررسی دستی آپدیت، محافظت از داده‌ها و ...):
+            نسخه‌ای با UI تازه، فونت بهتر و پشتیبانی لینوکس — علاوه بر تمام امکانات قبلی (هدف روزانه، خروجی CSV، پنل موس شناور، مسافت دقیق، تاریخچه، محافظت از داده‌ها و ...):
 
             ## ✨ چه چیزی جدید است
 
-            - **هدف روزانه (Daily Goal)**
-              - اسلایدر جدید در تب Settings: ۰ تا ۱۰۰هزار کلید در روز (صفر = خاموش)
-              - نوار پیشرفت روی داشبورد: `3,450 / 10,000 keys · 35%` با انیمیشن نرم
-              - هنگام رسیدن به هدف، نوار به رنگ سبز درمی‌آید و با نفس می‌زند ✓
-              - کلیک روی نوار → مستقیماً به تنظیمات هدف می‌رود
-            - **خروجی CSV**
-              - دکمه `Export CSV` در تاریخچه ← بخش Records
-              - شامل: خلاصه، تاریخچه ۹۰ روز، آمار ساعتی امروز، آمار هر برنامه (با session) و رکوردها
-              - سازگار با Excel (UTF-8 با BOM) و ذخیره‌با-نام-تاریخ
-            - **مرتب‌سازی:** ردیف جدید هدف در Settings با اسلایدر هماهنگ با اسلایدهای اورلی
+            - **دیالوگ جدید آپدیت (Update Dialog)**
+              - پنجره مدرن گرد با گرادیان بالا به‌جای پنجره‌های متنی قدیمی
+              - حالت‌ها: پیشنهاد آپدیت، دانلود با نوار پیشرفت زنده (درصد + مگابایت)، «به‌روز هستید» با بسته‌شدن خودکار، و خطا با `Try again`
+              - قابل درگ، بسته با Esc، دکمه‌های `Update & restart` / `Later`
+            - **فونت Vazirmatn جاسازی‌شده**
+              - فونت فارسی/لاتین Vazirmatn داخل exe جاسازی شده (بدون نیاز به نصب) — رابط کاربری، HUD و اورلی یکدست شدند
+            - **انیمیشن و رنگ بیشتر**
+              - گلوهای پس‌زمینه متحرک که آرام جابه‌جا و به رنگ اکسان تغییر می‌کنند
+              - هایلایت Hover روی کارت‌های تاریخچه، اسپارک‌لاین و Top Keys
+            - **لینوکس (Wine)**
+              - اسکریپت `KeyMouseCounter.sh` در این ریلیز — اجرای نسخه ویندوز از طریق Wine با prefix مجزا
 
             ## 📦 نصب
 
-            فایل `KeyMouseCounter.exe` را دانلود و اجرا کنید — بدون نیاز به نصب. داده‌ها در `Documents\KeyMouseCounter\data.json` ذخیره می‌شود و در آپدیت‌های بعدی حفظ می‌شود.
+            **ویندوز:** فایل `KeyMouseCounter.exe` را دانلود و اجرا کنید — بدون نیاز به نصب. داده‌ها در `Documents\KeyMouseCounter\data.json` ذخیره می‌شود و در آپدیت‌های بعدی حفظ می‌شود.
+
+            **لینوکس:** Wine را نصب کنید، سپس `KeyMouseCounter.exe` و `KeyMouseCounter.sh` را کنار هم بگذارید و `./KeyMouseCounter.sh` را اجرا کنید (جزئیات در README).
 
             ## 🔧 ساخت از سورس
 
             Zig / MinGW-w64 — جزئیات در README.md. بیلد بدون هیچ اخطاری با Wall/Wextra انجام شده است.
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" KeyMouseCounter.exe --clobber
+            gh release upload "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh --clobber
           else
-            gh release create "$TAG" KeyMouseCounter.exe \
-              --title "$TAG — Daily Goal & CSV Export" \
+            gh release create "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh \
+              --title "$TAG — Fresh UI & Linux Launcher" \
               --notes "$NOTES" --target main
           fi
           gh release view "$TAG"

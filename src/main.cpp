@@ -305,7 +305,7 @@ static HICON MakeIcon() {
     LinearGradientBrush b(PointF(1, 1), PointF(31, 31), Color(255, 99, 102, 241), Color(255, 56, 189, 248));
     g.FillPath(&b, &p);
 
-    FontFamily fam(L"Segoe UI");
+    FontFamily fam(UiFontFamilyName());
     Font f(&fam, 17, FontStyleBold);
     SolidBrush w(Color(255, 255, 255, 255));
     StringFormat sf;
@@ -468,45 +468,30 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PostQuitMessage(0);
             return 0;
         case WM_UPDATE_NOTIFY: {
-            // a newer version exists; ask the user exactly once per version
-            static bool promptOpen = false;
+            // a newer version exists — remember the offer so background
+            // checks don't re-prompt; the custom dialog does the asking now
             std::string tag = UpdaterPendingTag(); // set by the worker before the post
-            if (promptOpen) return 0;
             if (!wp && g_settings.updateDismissed == tag) return 0; // auto: postponed already
-            std::wstring tagW;
-            for (char c : tag) tagW.push_back((wchar_t)(unsigned char)c);
-            wchar_t text[640];
-            swprintf(text, 640,
-                     L"نسخه جدید KeyMouse Counter (%s) منتشر شده است.\n\n"
-                     L"الان آپدیت شود؟\n"
-                     L"(برنامه یک‌بار بسته می‌شود، خودکار جایگزین و دوباره بالا می‌آید)",
-                     tagW.c_str());
-            promptOpen = true;
-            int r = MessageBoxW(h, text, L"آپدیت جدید",
-                                MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
-            promptOpen = false;
-            g_settings.updateDismissed = tag; // handled or postponed: never re-prompt this version
+            g_settings.updateDismissed = tag; // handled: never re-prompt this version
             g_dirty = true;
-            if (r == IDYES) UpdaterApplyNow();
             SaveAll();
+            UpdateDialogShowPrompt();
             return 0;
         }
         case WM_UPDATE_UPTODATE:
-            MessageBoxW(h, L"شما به‌روز هستید!\nآخرین نسخهٔ KeyMouse Counter نصب است.",
-                        L"بررسی آپدیت",
-                        MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+            // only manual checks post this message — celebrate with the dialog
+            UpdateDialogShowUptodate();
             return 0;
         case WM_UPDATE_FAILED:
-            if (wp) {
-                MessageBoxW(h,
-                            L"دانلود آپدیت انجام نشد.\nاتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
-                            L"خطا در آپدیت",
-                            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
-            }
+            if (wp) UpdateDialogShowError(); // background failures stay silent
+            return 0;
+        case WM_UPDATE_PROGRESS:
+            UpdateDialogProgress((int)wp, (long long)lp);
             return 0;
         case WM_UPDATE_READY:
             // the helper script waits for this process to exit, replaces the
             // exe and starts the new version — one single restart.
+            UpdateDialogClose();
             DestroyWindow(h);
             return 0;
         case WM_ENDSESSION:
