@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.10)"
+        description: "Release tag (e.g. v1.11)"
         required: false
-        default: "v1.10"
+        default: "v1.11"
 
 permissions:
   contents: write
@@ -47,21 +47,22 @@ jobs:
           NOTES: |
             # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
-            نسخه‌ای با UI تازه، فونت بهتر و پشتیبانی لینوکس — علاوه بر تمام امکانات قبلی (هدف روزانه، خروجی CSV، پنل موس شناور، مسافت دقیق، تاریخچه، محافظت از داده‌ها و ...):
+            نسخه‌ای با آپدیت هوشمند، ایده‌های تازه و صیقل طراحی — علاوه بر تمام امکانات قبلی (دیالوگ مدرن آپدیت، فونت Vazirmatn، انیمیشن‌ها، هدف روزانه، خروجی CSV، پنل موس شناور، تاریخچه، اجرای لینوکس با Wine و ...):
 
             ## ✨ چه چیزی جدید است
 
-            - **دیالوگ جدید آپدیت (Update Dialog)**
-              - پنجره مدرن گرد با گرادیان بالا به‌جای پنجره‌های متنی قدیمی
-              - حالت‌ها: پیشنهاد آپدیت، دانلود با نوار پیشرفت زنده (درصد + مگابایت)، «به‌روز هستید» با بسته‌شدن خودکار، و خطا با `Try again`
-              - قابل درگ، بسته با Esc، دکمه‌های `Update & restart` / `Later`
-            - **فونت Vazirmatn جاسازی‌شده**
-              - فونت فارسی/لاتین Vazirmatn داخل exe جاسازی شده (بدون نیاز به نصب) — رابط کاربری، HUD و اورلی یکدست شدند
-            - **انیمیشن و رنگ بیشتر**
-              - گلوهای پس‌زمینه متحرک که آرام جابه‌جا و به رنگ اکسان تغییر می‌کنند
-              - هایلایت Hover روی کارت‌های تاریخچه، اسپارک‌لاین و Top Keys
-            - **لینوکس (Wine)**
-              - اسکریپت `KeyMouseCounter.sh` در این ریلیز — اجرای نسخه ویندوز از طریق Wine با prefix مجزا
+            - **آپدیت هوشمند (Smart Updates)**
+              - دانلود بی‌صدا در پس‌زمینه به‌محض پیدا شدن نسخه جدید — دیگر منتظر دکمه دانلود نمی‌مانید
+              - وقتی همه‌چیز آماده شد، دیالوگ «Update ready» با `Restart now` / `Later` باز می‌شود
+              - فایل دانلودشده فقط با اجازه شما نصب می‌شود؛ اگر از قبل آماده باشد دانلود تکرار نمی‌شود
+              - خط وضعیت زنده در Settings: Checking… ← Downloading 45% ← restart to install ← Up to date — checked 14:32
+            - **ایده جدید: Copy summary**
+              - دکمه `Copy summary` بالای داشبورد — آمار کامل (کلید/کلیک/مسافت/رکورد/هدف) را متنی در کلیپ‌بورد کپی می‌کند
+            - **صیقل طراحی**
+              - سایدبار گرادیانی با هاله تنفسی زیر آیتم فعال
+              - خط گرادیانی برند زیر نوار عنوان، نقطه تنفسی LIVE، پالس ستون ساعت فعلی
+              - ورود محو پنجره هنگام اجرا، نمایش peak در اسپارک‌لاین، بازخورد `Copied!`
+              - اصلاح ناحیه Hover کارت‌های داشبورد
 
             ## 📦 نصب
 
@@ -77,7 +78,7 @@ jobs:
             gh release upload "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh --clobber
           else
             gh release create "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh \
-              --title "$TAG — Fresh UI & Linux Launcher" \
+              --title "$TAG — Smart Updates & Refined UI" \
               --notes "$NOTES" --target main
           fi
           gh release view "$TAG"

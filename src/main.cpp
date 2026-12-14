@@ -483,17 +483,35 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             UpdateDialogShowUptodate();
             return 0;
         case WM_UPDATE_FAILED:
+            UpdaterOnStatus(UDS_ERROR, -1);
             if (wp) UpdateDialogShowError(); // background failures stay silent
             return 0;
         case WM_UPDATE_PROGRESS:
+            UpdaterOnStatus(UDS_DOWNLOADING, (int)wp);
             UpdateDialogProgress((int)wp, (long long)lp);
             return 0;
-        case WM_UPDATE_READY:
-            // the helper script waits for this process to exit, replaces the
-            // exe and starts the new version — one single restart.
-            UpdateDialogClose();
-            DestroyWindow(h);
+        case WM_UPDATE_STATUS:
+            UpdaterOnStatus((int)wp, (int)lp);
             return 0;
+        case WM_UPDATE_READY: {
+            UpdaterOnStatus(UDS_READY, -1);
+            // consented flow (or an open progress dialog) = install now: spawn
+            // the swap helper and leave; otherwise this was a silent background
+            // prefetch — offer the "update ready" dialog instead.
+            if (wp || UpdateDialogIsDownloading()) {
+                UpdateDialogClose();
+                if (UpdaterStartSwap()) DestroyWindow(h);
+                else UpdateDialogShowError();
+                return 0;
+            }
+            std::string tag = UpdaterPendingTag();
+            if (!lp && g_settings.updateDismissed == tag) return 0; // auto: user said Later
+            g_settings.updateDismissed = tag; // handled: never re-offer this version
+            g_dirty = true;
+            SaveAll();
+            UpdateDialogShowReady();
+            return 0;
+        }
         case WM_ENDSESSION:
             if (wp) SaveAll();
             break;
@@ -569,8 +587,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
         UpdateTimerSpeed(g_settings.overlayEnabled || g_settings.hudEnabled);
     } else {
         UiOnShow();
-        ShowWindow(g_hwnd, SW_SHOW);
-        UpdateWindow(g_hwnd);
+        AnimateWindow(g_hwnd, 240, AW_BLEND | AW_ACTIVATE); // soft fade-in on launch
         UpdateTimerSpeed(true);
     }
 

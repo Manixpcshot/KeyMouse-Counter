@@ -102,6 +102,8 @@ static float g_ovTogMouse = 1.0f;
 static float g_rowHover[6] = {0};
 static float g_titleHover[3] = {0};
 static float g_btnHover[3] = {0};
+static float g_copyHover = 0.0f; // Dashboard → Copy summary pill
+static DWORD g_copyTick = 0;     // "Copied!" feedback timestamp (0 = idle)
 static float g_resetAnim = 0.0f;
 static float g_hudTogAnim = 0.0f;
 static bool g_mouseMoved = false; // set on WM_MOUSEMOVE, consumed by UiTick
@@ -119,6 +121,7 @@ enum {
     H_CHECKUPD,                                  // Settings → manual update check
     H_GOALSET,                                   // Dashboard goal card → Settings
     H_EXPORTCSV,                                 // Records view → export CSV
+    H_COPYSUM,                                   // Dashboard → copy summary to clipboard
     H_OV_ENABLE, H_OV_RESETPOS, H_OV_CLICKTHROUGH, H_OV_MOUSE,
     H_OV_PRESET0, H_OV_PRESET1, H_OV_PRESET2, H_OV_PRESET3, H_OV_PRESET4,
     H_OV_CTARGET0, H_OV_CTARGET1, H_OV_CTARGET2, H_OV_CTARGET3,
@@ -688,7 +691,7 @@ bool UiTick(float dt) {
         REAL areaX = (REAL)SIDE_W, areaY = (REAL)TITLE_H, areaW = (REAL)(W - SIDE_W);
         if (g_tab == 0) {
             REAL cx = areaX + 28, cy = areaY + 92;
-            REAL cw = (areaW - 56 - 16) / 2, ch = 154;
+            REAL cw = (areaW - 56 - 16) / 2, ch = 144; // must match DrawDashboard
             RectF cr[4] = {
                 RectF(cx, cy, cw, ch),
                 RectF(cx + cw + 16, cy, cw, ch),
@@ -696,8 +699,13 @@ bool UiTick(float dt) {
                 RectF(cx + cw + 16, cy + ch + 16, cw, ch)
             };
             for (int i = 0; i < 4; i++) g_cardHover[i] = ExpEase(g_cardHover[i], Hover(cr[i]) ? 1.0f : 0.0f, 14.0f, dt);
+            RectF copyBtn(areaX + areaW - 347, areaY + 28, 132, 34);
+            g_copyHover = ExpEase(g_copyHover, Hover(copyBtn) ? 1.0f : 0.0f, 15.0f, dt);
+            if (g_copyTick != 0 && GetTickCount() - g_copyTick < 1500)
+                g_motion += dt * 8.0f; // keep "Copied!" animating
         } else {
             for (int i = 0; i < 4; i++) g_cardHover[i] = ExpEase(g_cardHover[i], 0.0f, 14.0f, dt);
+            g_copyHover = ExpEase(g_copyHover, 0.0f, 15.0f, dt);
         }
         if (g_tab == 5) {
             REAL cardX = areaX + 28, cardY = areaY + 86, cardW = areaW - 56;
@@ -1021,15 +1029,26 @@ static void DrawTitleBar(Graphics* g, int W) {
 
     Pen pen(T.border, 1.f);
     g->DrawLine(&pen, PointF(0, TITLE_H - 0.5f), PointF((REAL)W, TITLE_H - 0.5f));
+    // accent gradient hairline fading to the right — a quiet brand streak
+    LinearGradientBrush lb(PointF(0, TITLE_H - 1.0f), PointF((REAL)W, TITLE_H - 1.0f),
+                           WithAlpha(T.accent, 140), WithAlpha(T.accent, 0));
+    Pen lp(&lb, 1.4f);
+    g->DrawLine(&lp, PointF(0, TITLE_H - 0.7f), PointF((REAL)W, TITLE_H - 0.7f));
 }
 
 static void DrawSidebar(Graphics* g, int H) {
-    SolidBrush b(T.sidebar);
-    g->FillRectangle(&b, RectF(0, (REAL)TITLE_H, (REAL)SIDE_W, (REAL)(H - TITLE_H)));
+    // subtle vertical gradient so the rail feels deeper than a flat slab
+    LinearGradientBrush sbg(PointF(0, (REAL)TITLE_H), PointF(0, (REAL)H),
+                            T.sidebar, LerpColor(T.sidebar, T.bg, 0.45f));
+    g->FillRectangle(&sbg, RectF(0, (REAL)TITLE_H, (REAL)SIDE_W, (REAL)(H - TITLE_H)));
     Pen pen(T.border, 1.f);
     g->DrawLine(&pen, PointF(SIDE_W - 0.5f, (REAL)TITLE_H), PointF(SIDE_W - 0.5f, (REAL)H));
 
     RectF pill(12, g_navPillY, SIDE_W - 24, 44);
+    // soft breathing halo behind the active pill
+    float pillBreath = 0.5f + 0.5f * sinf(g_time * 1.6f);
+    SolidBrush halo(WithAlpha(T.accent, (BYTE)(16 + 14 * pillBreath)));
+    g->FillEllipse(&halo, RectF(pill.X - 12, pill.Y - 8, pill.Width + 24, pill.Height + 16));
     FillRoundGrad(g, pill, 12, WithAlpha(T.accent, 62), WithAlpha(T.accent2, 34));
     StrokeRound(g, pill, 12, WithAlpha(T.accent, 110), 1.1f);
     FillRoundGrad(g, RectF(pill.X + 4, pill.Y + 10, 3.5f, 24), 2, T.kb1, T.kb2, true);
@@ -1104,12 +1123,16 @@ static void DrawSparklineCard(Graphics* g, const RectF& r) {
     StrokeRound(g, r, 16, hv ? LerpColor(T.border, T.accent, 0.55f) : T.border,
                 hv ? 1.4f : 1.0f);
 
-    DrawTextC(g, L"LIVE ACTIVITY (30s)", fLabel, T.muted, RectF(r.X + 20, r.Y + 14, 220, 20), 0, true);
+    // breathing live dot + label
+    float liveBreath = 0.5f + 0.5f * sinf(g_time * 2.0f);
+    SolidBrush liveB(WithAlpha(T.green, (BYTE)(120 + 120 * liveBreath)));
+    g->FillEllipse(&liveB, RectF(r.X + 20, r.Y + 20, 8, 8));
+    DrawTextC(g, L"LIVE ACTIVITY (30s)", fLabel, T.muted, RectF(r.X + 34, r.Y + 14, 220, 20), 0, true);
     float peak = 4.0f;
     for (int i = 0; i < SPARK_N; i++) peak = std::max(peak, g_sparkDisp[i]);
     wchar_t rateBuf[64];
-    swprintf(rateBuf, 64, L"%.0f / sec now", g_sparkDisp[SPARK_N - 1]);
-    DrawTextC(g, rateBuf, fSub, T.accent, RectF(r.X + r.Width - 150, r.Y + 14, 130, 20), 2, true);
+    swprintf(rateBuf, 64, L"%.0f / sec · peak %.0f", g_sparkDisp[SPARK_N - 1], peak);
+    DrawTextC(g, rateBuf, fSub, T.accent, RectF(r.X + r.Width - 174, r.Y + 14, 154, 20), 2, true);
 
     REAL px = r.X + 20, py = r.Y + 44, pw = r.Width - 40, ph = r.Height - 58;
     Pen gridPen(WithAlpha(T.border, 160), 1.0f);
@@ -1239,9 +1262,58 @@ static void DrawGoalCard(Graphics* g, const RectF& r) {
     AddHot(r, H_GOALSET);
 }
 
+// copy a plain-text snapshot of the current stats to the clipboard
+static void CopySummaryToClipboard() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    long long tk = 0;
+    for (int i = 0; i < 24; i++) tk += g_histHourKeys[i];
+    wchar_t line[768];
+    swprintf(line, 768,
+             L"KeyMouse Counter v%s — %04d-%02d-%02d %02d:%02d\r\n"
+             L"Keys: %lld (session %lld) · Clicks: %lld (session %lld) · Wheel: %lld\r\n"
+             L"Distance: %s · CPS peak: %lld · APM peak: %lld\r\n"
+             L"Daily goal: %s\r\n",
+             KMC_VERSION, (int)st.wYear, (int)st.wMonth, (int)st.wDay,
+             (int)st.wHour, (int)st.wMinute,
+             g_totals.keys, g_session.keys, g_totals.clicks, g_session.clicks,
+             g_totals.wheel, FormatDistance(g_totals.distance).c_str(),
+             g_records.bestCps, g_records.bestApm,
+             g_settings.dailyGoal > 0
+                 ? (FormatNum(tk) + L" / " + FormatNum(g_settings.dailyGoal) + L" keys").c_str()
+                 : L"off");
+    if (!OpenClipboard(g_hwnd)) return;
+    EmptyClipboard();
+    size_t bytes = (wcslen(line) + 1) * sizeof(wchar_t);
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (h) {
+        void* p = GlobalLock(h);
+        if (p) {
+            memcpy(p, line, bytes);
+            GlobalUnlock(h);
+            if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
+        } else {
+            GlobalFree(h);
+        }
+    }
+    CloseClipboard();
+    g_copyTick = GetTickCount();
+}
+
 static void DrawDashboard(Graphics* g, const RectF& area) {
     DrawTextC(g, L"Dashboard", fHead, T.text, RectF(area.X + 28, area.Y + 20, 280, 34), 0, true);
     DrawTextC(g, L"Real-time keyboard & mouse telemetry since launch", fSub, T.muted, RectF(area.X + 28, area.Y + 56, 380, 20), 0, true);
+
+    // copy-summary pill (left of the LAST KEY box)
+    {
+        RectF cb(area.X + area.Width - 347, area.Y + 28, 132, 34);
+        FillRound(g, cb, 11, LerpColor(WithAlpha(T.accent, 26), WithAlpha(T.accent, 66), g_copyHover));
+        StrokeRound(g, cb, 11, WithAlpha(T.accent, (BYTE)(80 + 90 * g_copyHover)), 1.1f);
+        const bool copied = g_copyTick != 0 && GetTickCount() - g_copyTick < 1500;
+        DrawTextC(g, copied ? L"Copied!" : L"Copy summary", fBtn,
+                  copied ? T.green : LerpColor(T.accent, T.text, g_copyHover * 0.35f), cb);
+        AddHot(cb, H_COPYSUM);
+    }
 
     if (g_lastKeyVk != 0) {
         RectF lbox(area.X + area.Width - 28 - 175, area.Y + 24, 175, 42);
@@ -1626,8 +1698,11 @@ static void DrawHourlyChart(Graphics* g, const RectF& card, bool big) {
         REAL hh = total / (REAL)hmax * (hph - 6.0f);
         REAL hc2 = (REAL)g_histHourClicks[i] / (REAL)hmax * (hph - 6.0f);
         REAL bx = hpx + hgW * i + (hgW - hgBar) / 2.0f;
-        if (i == nowHour && total > 0)
-            FillRound(g, RectF(hpx + hgW * i + 1, hpy - 4, hgW - 2, hph + 4), 5, WithAlpha(T.accent, 26));
+        if (i == nowHour && total > 0) {
+            float nowBreath = 0.5f + 0.5f * sinf(g_time * 1.8f);
+            FillRound(g, RectF(hpx + hgW * i + 1, hpy - 4, hgW - 2, hph + 4), 5,
+                      WithAlpha(T.accent, (BYTE)(24 + 16 * nowBreath)));
+        }
         if (hh > 0) {
             if (hh - hc2 > 0.5f) FillRoundGrad(g, RectF(bx, hpy + hph - hh, hgBar, hh - hc2), 3, T.kb1, T.kb2, true);
             if (hc2 > 0.5f) FillRoundGrad(g, RectF(bx, hpy + hph - hc2, hgBar, hc2), 3, T.ms1, T.ms2, true);
@@ -2492,7 +2567,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
         {L"Start with Windows", L"Launch automatically when you sign in", H_TOG_AUTO},
         {L"Start minimized", L"Start silently in the system tray", H_TOG_STARTMIN},
         {L"Close to tray", L"Closing the window keeps counting in the background", H_TOG_CLOSETRAY},
-        {L"Auto update", L"Check GitHub for new versions and install in one click", H_TOG_AUTOUPD},
+        {L"Auto update", L"Background download — one-click restart when ready", H_TOG_AUTOUPD},
         {L"Daily goal", L"Keys per day — progress shown on the Dashboard", 0},
     };
 
@@ -2595,9 +2670,16 @@ static void DrawSettings(Graphics* g, const RectF& area) {
     DrawTextC(g, checking ? L"Checking GitHub…" : L"Check for updates", fBtn,
               LerpColor(T.accent, T.text, g_btnHover[2] * 0.4f), b3);
     AddHot(b3, H_CHECKUPD);
-    DrawTextC(g, checking ? L"Looking for a newer release on GitHub…"
-                          : L"Manual check — compares v" KMC_VERSION L" against the latest GitHub release",
-              fSmall, T.muted, RectF(area.X + 28, by + 50, 430, 18), 0, true);
+    {
+        // live updater status (checking / downloading / ready / up to date…)
+        int ust = UpdaterStatusState();
+        Color stC = T.muted;
+        if (ust == UDS_AVAILABLE || ust == UDS_DOWNLOADING || ust == UDS_READY) stC = T.accent;
+        else if (ust == UDS_UPTODATE) stC = T.green;
+        else if (ust == UDS_ERROR) stC = T.danger;
+        DrawTextC(g, UpdaterStatusLine(), fSmall, stC,
+                  RectF(area.X + 28, by + 50, area.Width - 56, 18), 0, true);
+    }
 
     DrawTextC(g, L"Data file (persists across updates): " + DataDir() + L"\\data.json", fSmall, T.muted, RectF(area.X + 28, by + 74, area.Width - 56, 18), 0, true);
     DrawTextC(g, L"KeyMouse Counter v" KMC_VERSION L" — live counters, history, per-app stats, CPS lab, floating 2D overlay and auto updates.", fSmall, T.muted, RectF(area.X + 28, by + 94, area.Width - 56, 18), 0, true);
@@ -2837,6 +2919,9 @@ void UiMouseDown(POINT pt) {
                     break;
                 case H_EXPORTCSV:
                     ExportCsv();
+                    break;
+                case H_COPYSUM:
+                    CopySummaryToClipboard();
                     break;
 
                 case H_OV_ENABLE:
