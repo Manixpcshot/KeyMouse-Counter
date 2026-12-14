@@ -16,21 +16,34 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.10"
+#define KMC_VERSION L"1.11"
 
-// updater messages handled by the main window (WM_APP+2 .. WM_APP+6)
+// updater messages handled by the main window (WM_APP+2 .. WM_APP+7)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
 #define WM_UPDATE_UPTODATE (WM_APP + 3) // wparam=1 when manual; auto checks stay silent
 #define WM_UPDATE_FAILED   (WM_APP + 4) // wparam=1 => show error to the user
-#define WM_UPDATE_READY    (WM_APP + 5) // download done: replace exe and restart
+#define WM_UPDATE_READY    (WM_APP + 5) // wparam=consent(1=restart now) lparam=manual check
 #define WM_UPDATE_PROGRESS (WM_APP + 6) // wparam=percent 0..99, lparam=bytes downloaded
+#define WM_UPDATE_STATUS   (WM_APP + 7) // wparam=UpdStatus, lparam=pct (-1 unknown)
 
-// custom GDI+ update dialog (prompt / progress / up-to-date / error)
+// background updater status (feeds the Settings status line)
+enum UpdStatus {
+    UDS_IDLE = 0, UDS_CHECKING, UDS_UPTODATE, UDS_AVAILABLE,
+    UDS_DOWNLOADING, UDS_READY, UDS_ERROR,
+};
+void UpdaterOnStatus(int state, int pct);   // main thread: from WM_UPDATE_STATUS
+const wchar_t* UpdaterStatusLine();        // main thread: composed status text
+int UpdaterStatusState();                  // main thread: current UpdStatus
+bool UpdaterStartSwap();                   // spawn swap helper (exe replacement)
+
+// custom GDI+ update dialog (prompt / progress / up-to-date / error / ready)
 void UpdateDialogShowPrompt();
 void UpdateDialogShowUptodate();
 void UpdateDialogShowError();
+void UpdateDialogShowReady();              // download finished — restart to install
 void UpdateDialogProgress(int percent, long long bytes);
 void UpdateDialogClose();
+bool UpdateDialogIsDownloading();          // progress state visible (waiting for restart)
 
 // ---------------- settings & stats ----------------
 struct Settings {

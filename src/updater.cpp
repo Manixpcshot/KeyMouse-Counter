@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cmath>
 #include <cwchar>
+#include <ctime>
 #include <vector>
 
 using namespace Gdiplus;
@@ -186,20 +187,51 @@ static bool FetchLatestRelease(std::string& tag, std::string& url, long long& si
     return !url.empty();
 }
 
+static void PostStatus(int state, int pct) {
+    if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_STATUS, (WPARAM)state, (LPARAM)pct);
+}
+
+static DWORD WINAPI DownloadThread(LPVOID param); // defined below
+
 static void RunOneCheck(bool manual) {
     std::string tag, url;
     long long size = -1;
+    PostStatus(UDS_CHECKING, -1);
     bool ok = FetchLatestRelease(tag, url, size);
 
     if (!ok) {
         if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, manual ? 1 : 0, 0);
     } else if (!KmcIsNewer(tag, CurrentVersion())) {
+        PostStatus(UDS_UPTODATE, -1);
         if (g_hwnd && manual) PostMessageW(g_hwnd, WM_UPDATE_UPTODATE, 0, 0);
     } else {
         g_pendingTag = tag;
         g_pendingUrl = url;
         g_pendingSize = size;
-        if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_NOTIFY, manual ? 1 : 0, 0);
+        PostStatus(UDS_AVAILABLE, -1);
+
+        // already staged by an earlier run? skip straight to "ready to install"
+        std::wstring exe = ExePath();
+        size_t slash = exe.find_last_of(L'\\');
+        std::wstring dir = (slash == std::wstring::npos) ? exe : exe.substr(0, slash + 1);
+        std::wstring newFile = dir + L"KeyMouseCounter.exe.new";
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (size > 0 && GetFileAttributesExW(newFile.c_str(), GetFileExInfoStandard, &fad)) {
+            unsigned long long fsz = ((unsigned long long)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
+            if (fsz == (unsigned long long)size) {
+                if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_READY, 0, manual ? 1 : 0);
+                return;
+            }
+            DeleteFileW(newFile.c_str()); // stale/partial from an older release
+        }
+
+        // manual checks ask first (prompt dialog); auto checks prefetch the
+        // download silently in the background and only ask to restart later
+        if (manual) {
+            if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_NOTIFY, 1, 0);
+        } else if (g_settings.updateAuto) {
+            CreateThread(nullptr, 0, DownloadThread, nullptr, 0, nullptr);
+        }
     }
 }
 
@@ -226,27 +258,58 @@ static DWORD WINAPI CheckThread(LPVOID param) {
 }
 
 // ================= apply (download + restart) =================
-static DWORD WINAPI DownloadThread(LPVOID) {
+// consent = param != nullptr: the user explicitly pressed the dialog's
+// "Download & restart" button. Auto-prefetch runs with consent=0: it only
+// stages the file and OFFERS the restart — the swap helper is spawned later
+// by UpdaterStartSwap() once the user actually agrees.
+static DWORD WINAPI DownloadThread(LPVOID param) {
+    const bool consent = (param != nullptr);
     if (InterlockedCompareExchange(&g_dlRunning, 1, 0) != 0) return 0;
     g_dlLastPct = -1;
-
-    std::wstring host, path;
-    bool split = SplitUrl(g_pendingUrl, host, path);
-    bool ok = false;
 
     std::wstring exe = ExePath();
     size_t slash = exe.find_last_of(L'\\');
     std::wstring dir = (slash == std::wstring::npos) ? exe : exe.substr(0, slash + 1);
     std::wstring newFile = dir + L"KeyMouseCounter.exe.new";
 
+    // staged already (e.g. "Download & restart" pressed after the background
+    // prefetch finished)? skip the transfer entirely.
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (g_pendingSize > 0 && GetFileAttributesExW(newFile.c_str(), GetFileExInfoStandard, &fad)) {
+        unsigned long long fsz = ((unsigned long long)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
+        if (fsz == (unsigned long long)g_pendingSize) {
+            InterlockedExchange(&g_dlRunning, 0);
+            if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_READY, consent ? 1 : 0, 0);
+            return 0;
+        }
+        DeleteFileW(newFile.c_str()); // stale/partial from an older release
+    }
+
+    PostStatus(UDS_DOWNLOADING, -1);
+    std::wstring host, path;
+    bool split = SplitUrl(g_pendingUrl, host, path);
+    bool ok = false;
     if (split) ok = HttpDownloadToFile(host.c_str(), path.c_str(), newFile, g_pendingSize);
 
     if (!ok) {
         DeleteFileW(newFile.c_str());
-        if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, 1, 0);
+        if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, consent ? 1 : 0, 0);
         InterlockedExchange(&g_dlRunning, 0);
         return 0;
     }
+
+    InterlockedExchange(&g_dlRunning, 0);
+    if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_READY, consent ? 1 : 0, 0);
+    return 0;
+}
+
+// Spawns the swap helper: it waits for this process to exit, replaces the
+// exe with the staged .new file and starts the new build. Returns false if
+// the helper could not be started (the caller shows the error dialog).
+bool UpdaterStartSwap() {
+    std::wstring exe = ExePath();
+    size_t slash = exe.find_last_of(L'\\');
+    std::wstring dir = (slash == std::wstring::npos) ? exe : exe.substr(0, slash + 1);
 
     // ASCII helper script: wait for our PID to exit, swap the exe, start the
     // new build, then delete itself. Paths are expanded from %~dp0 at runtime,
@@ -265,17 +328,11 @@ static DWORD WINAPI DownloadThread(LPVOID) {
 
     HANDLE hs = CreateFileW(script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hs == INVALID_HANDLE_VALUE) {
-        DeleteFileW(newFile.c_str());
-        if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, 1, 0);
-        InterlockedExchange(&g_dlRunning, 0);
-        return 0;
-    }
+    if (hs == INVALID_HANDLE_VALUE) return false;
     DWORD wr = 0;
     WriteFile(hs, s.data(), (DWORD)s.size(), &wr, nullptr);
     CloseHandle(hs);
 
-    // launch the helper (it waits for our PID, swaps the exe and restarts)
     wchar_t comspec[MAX_PATH] = L"cmd.exe";
     GetEnvironmentVariableW(L"COMSPEC", comspec, MAX_PATH);
     std::wstring cmdLine = L"/c call \"" + script + L"\"";
@@ -285,17 +342,11 @@ static DWORD WINAPI DownloadThread(LPVOID) {
     if (!CreateProcessW(comspec, &cmdLine[0], nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
         DeleteFileW(script.c_str());
-        DeleteFileW(newFile.c_str());
-        if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, 1, 0);
-        InterlockedExchange(&g_dlRunning, 0);
-        return 0;
+        return false;
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-
-    InterlockedExchange(&g_dlRunning, 0);
-    if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_READY, 0, 0);
-    return 0;
+    return true;
 }
 
 // ================= public API =================
@@ -312,7 +363,9 @@ void UpdaterCheckNow() {
 
 void UpdaterApplyNow() {
     if (g_pendingUrl.empty()) return;
-    CreateThread(nullptr, 0, DownloadThread, nullptr, 0, nullptr);
+    // param != nullptr = consented: the user pressed "Download & restart",
+    // so a finished download must restart even if the dialog was dismissed
+    CreateThread(nullptr, 0, DownloadThread, (LPVOID)1, 0, nullptr);
 }
 
 // ================= custom update dialog =================
@@ -350,6 +403,60 @@ static std::wstring WStr(const std::string& s) {
     return w;
 }
 
+// ---- background update status (Settings line) — main-thread owned ----
+static int g_statusState = UDS_IDLE;
+static int g_statusPct = -1;
+static time_t g_statusWhen = 0;
+
+void UpdaterOnStatus(int state, int pct) {
+    g_statusState = state;
+    g_statusPct = pct;
+    if (state == UDS_UPTODATE || state == UDS_ERROR || state == UDS_READY ||
+        state == UDS_AVAILABLE)
+        g_statusWhen = time(nullptr);
+}
+
+int UpdaterStatusState() { return g_statusState; }
+
+const wchar_t* UpdaterStatusLine() {
+    static std::wstring buf;
+    const std::wstring tag = WStr(g_pendingTag);
+    wchar_t when[16] = L"";
+    if (g_statusWhen) {
+        struct tm* lt = localtime(&g_statusWhen);
+        if (lt) swprintf(when, 16, L"%02d:%02d", lt->tm_hour, lt->tm_min);
+    }
+    switch (g_statusState) {
+        case UDS_CHECKING:
+            buf = L"Checking GitHub for a newer release…";
+            break;
+        case UDS_UPTODATE:
+            buf = when[0] ? std::wstring(L"Up to date — checked ") + when
+                          : std::wstring(L"Up to date");
+            break;
+        case UDS_AVAILABLE:
+            buf = L"v" + tag + L" is available";
+            break;
+        case UDS_DOWNLOADING:
+            buf = g_statusPct >= 0
+                ? L"Downloading v" + tag + L"… " + std::to_wstring(g_statusPct) + L"%"
+                : L"Downloading v" + tag + L"…";
+            break;
+        case UDS_READY:
+            buf = L"v" + tag + L" downloaded — restart to install";
+            break;
+        case UDS_ERROR:
+            buf = when[0] ? std::wstring(L"Couldn't reach GitHub — last try ") + when
+                          : std::wstring(L"Couldn't reach GitHub — will retry automatically");
+            break;
+        default:
+            buf = g_settings.updateAuto ? L"Auto update on — checks every few hours"
+                                        : L"Auto update off — use Check for updates";
+            break;
+    }
+    return buf.c_str();
+}
+
 static bool DlgIn(const RectF& r, int x, int y) {
     return x >= (int)r.X && x < (int)(r.X + r.Width) && y >= (int)r.Y &&
            y < (int)(r.Y + r.Height);
@@ -381,7 +488,7 @@ static void DlgStrokeRound(Graphics* g, const RectF& r, REAL rad, const Color& c
 static void DlgDrawIcon(Graphics* g, REAL cx, REAL cy, REAL R, int state, ULONGLONG now,
                         const DlgCols& C) {
     RectF c(cx - R, cy - R, R * 2, R * 2);
-    if (state == 1 || state == 2) {
+    if (state == 1 || state == 2 || state == 5) {
         LinearGradientBrush b(PointF(c.X, c.Y), PointF(c.X + c.Width, c.Y + c.Height),
                              C.accent, C.accent2);
         GraphicsPath p;
@@ -405,7 +512,7 @@ static void DlgDrawIcon(Graphics* g, REAL cx, REAL cy, REAL R, int state, ULONGL
         Pen sp(Color(255, 255, 255, 255), 2.6f);
         sp.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
         g->DrawArc(&sp, c, ang, 270);
-    } else if (state == 3) { // check mark
+    } else if (state == 3 || state == 5) { // check mark
         PointF p[3] = {{cx - R * 0.45f, cy + R * 0.02f},
                        {cx - R * 0.10f, cy + R * 0.40f},
                        {cx + R * 0.52f, cy - R * 0.36f}};
@@ -503,6 +610,10 @@ static void DlgPaint(HWND hw, HDC hdc) {
                 title = L"You’re up to date";
                 sub = L"KeyMouse Counter " KMC_VERSION L" is the latest version.";
                 break;
+            case 5:
+                title = L"Update ready";
+                sub = L"Version " + WStr(g_pendingTag) + L" downloaded — restart to install.";
+                break;
             default:
                 title = L"Update failed";
                 sub = L"Couldn’t download the update.";
@@ -515,11 +626,20 @@ static void DlgPaint(HWND hw, HDC hdc) {
         g_btnB = RectF(0, 0, 0, 0);
 
         if (g_dlgState == 1) {
-            std::wstring body = L"The app closes once, installs the update, and restarts by itself.";
+            std::wstring body =
+                L"The download starts now — when it’s ready the app restarts once and "
+                L"comes back updated.";
             g.DrawString(body.c_str(), -1, s_fB, RectF(24, 116, W - 48, 40), &sf, &tm);
             g_btnA = RectF(24, 170, 190, 42);
             g_btnB = RectF(226, 170, 190, 42);
-            DlgDrawButton(&g, g_btnA, L"Update & restart", true, g_dlgHover == 1, C, s_fBtn);
+            DlgDrawButton(&g, g_btnA, L"Download & restart", true, g_dlgHover == 1, C, s_fBtn);
+            DlgDrawButton(&g, g_btnB, L"Later", false, g_dlgHover == 2, C, s_fBtn);
+        } else if (g_dlgState == 5) {
+            std::wstring body = L"The app closes once, swaps the files, and comes right back.";
+            g.DrawString(body.c_str(), -1, s_fB, RectF(24, 116, W - 48, 40), &sf, &tm);
+            g_btnA = RectF(24, 170, 190, 42);
+            g_btnB = RectF(226, 170, 190, 42);
+            DlgDrawButton(&g, g_btnA, L"Restart now", true, g_dlgHover == 1, C, s_fBtn);
             DlgDrawButton(&g, g_btnB, L"Later", false, g_dlgHover == 2, C, s_fBtn);
         } else if (g_dlgState == 2) {
             // big percent (right) + animated bar
@@ -612,6 +732,16 @@ static void DlgPrimary(HWND hw) {
         g_dlgHover = 0;
         UpdaterApplyNow();
         InvalidateRect(hw, nullptr, FALSE);
+    } else if (g_dlgState == 5) {
+        // restart now: spawn the swap helper, then leave through the normal
+        // destroy path so the helper sees this process exit and replaces the exe
+        if (UpdaterStartSwap()) {
+            DestroyWindow(hw);
+            if (g_hwnd) DestroyWindow(g_hwnd);
+        } else {
+            g_dlgState = 4; // helper couldn't start — offer Try again
+            InvalidateRect(hw, nullptr, FALSE);
+        }
     } else if (g_dlgState == 4) {
         DestroyWindow(hw);
         UpdaterCheckNow();
@@ -708,9 +838,9 @@ static void DlgForceForeground(HWND hw) {
 static void DlgShow(int state) {
     if (g_dlg) {
         // a running download keeps its progress view — except when it just
-        // FAILED (state 4 must be allowed to take over, otherwise the user
-        // would stare at a dead spinner)
-        if (g_dlgState == 2 && state != 4) return;
+        // FAILED (state 4) or FINISHED with an offer to restart (state 5);
+        // otherwise the user would stare at a dead spinner
+        if (g_dlgState == 2 && state != 4 && state != 5) return;
         g_dlgState = state;
         g_dlgBorn = GetTickCount64();
         g_dlgAnim = 1.0f;
@@ -770,6 +900,9 @@ static void DlgShow(int state) {
 void UpdateDialogShowPrompt() { DlgShow(1); }
 void UpdateDialogShowUptodate() { DlgShow(3); }
 void UpdateDialogShowError() { DlgShow(4); }
+void UpdateDialogShowReady() { DlgShow(5); }
+
+bool UpdateDialogIsDownloading() { return g_dlg != nullptr && g_dlgState == 2; }
 
 void UpdateDialogProgress(int percent, long long bytes) {
     if (!g_dlg || g_dlgState != 2) return;
