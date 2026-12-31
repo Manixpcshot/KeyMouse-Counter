@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.13)"
+        description: "Release tag (e.g. v1.14)"
         required: false
-        default: "v1.13"
+        default: "v1.14"
 
 permissions:
   contents: write
@@ -51,6 +51,8 @@ jobs:
 
             ## ✨ چه چیزی جدید است
 
+            - **رفع باگ پارسر آپدیت (v1.14)**
+              - اسکیپ‌های `\uXXXX` در JSON گیت‌هاب (از جمله جفت سوروگیت) اکنون درست به UTF-8 تبدیل می‌شوند
             - **رفع باگ آپدیت‌ها (v1.13)**
               - روشن کردن «Auto update» در Settings دیگر نیاز به ری‌استارت ندارد
               - اگر یک بررسی پس‌زمینه در حال اجراست، کلیک «Check for updates» دیگر بی‌پاسخ نمی‌ماند
@@ -89,7 +91,7 @@ jobs:
             gh release upload "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh --clobber
           else
             gh release create "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh \
-              --title "$TAG — Bug Fixes & Theme Polish" \
+              --title "$TAG — JSON Unicode Fix" \
               --notes "$NOTES" --target "$GITHUB_SHA"
           fi
           gh release view "$TAG"

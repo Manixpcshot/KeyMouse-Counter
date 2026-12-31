@@ -5,8 +5,44 @@
 #include <cstdlib>
 #include <cctype>
 
+// Append one Unicode code point as UTF-8.
+inline void KmcAppendUtf8(std::string& out, unsigned cp) {
+    if (cp < 0x80) {
+        out += (char)cp;
+    } else if (cp < 0x800) {
+        out += (char)(0xC0 | (cp >> 6));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18));
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+// Read the four hex digits of a \uXXXX escape starting at text[p].
+inline bool KmcHex4(const std::string& text, size_t p, unsigned& v) {
+    if (p + 4 > text.size()) return false;
+    v = 0;
+    for (size_t i = p; i < p + 4; i++) {
+        char c = text[i];
+        unsigned d;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+        else return false;
+        v = v * 16 + d;
+    }
+    return true;
+}
+
 // Extract the string value of the first occurrence of "key" in a JSON text.
-// Handles escapes (\" \\ \n \t \r \/ \b \f and drops \uXXXX).
+// Handles escapes (\" \\ \n \t \r \/ \b \f and \uXXXX incl. surrogate
+// pairs, which are decoded to UTF-8).
 inline bool KmcJsonGetString(const std::string& text, const char* key, std::string& out) {
     std::string pat = std::string("\"") + key + "\"";
     size_t p = text.find(pat);
@@ -28,6 +64,21 @@ inline bool KmcJsonGetString(const std::string& text, const char* key, std::stri
                 case 'r': out += '\r'; break;
                 case 'b': out += '\b'; break;
                 case 'f': out += '\f'; break;
+                case 'u': { // p already sits just after the 'u'
+                    unsigned cp = 0;
+                    if (!KmcHex4(text, p, cp)) { out += 'u'; break; }
+                    p += 4;
+                    if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 <= text.size() &&
+                        text[p] == '\\' && text[p + 1] == 'u') {
+                        unsigned lo = 0;
+                        if (KmcHex4(text, p + 2, lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                            p += 6;
+                        }
+                    }
+                    KmcAppendUtf8(out, cp);
+                    break;
+                }
                 default: out += c; break; // includes " \ / and dropped u
             }
         } else {
