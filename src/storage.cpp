@@ -328,7 +328,7 @@ void LoadAll() {
 
     if (auto* s = Get(root, "settings")) {
         // theme: new key first, fall back to the legacy dark/light flag
-        g_settings.theme = std::clamp((int)GetLL(*s, "theme", GetB(*s, "dark", true) ? 0 : 1), 0, 5);
+        g_settings.theme = std::clamp((int)GetLL(*s, "theme", GetB(*s, "dark", true) ? 0 : 1), 0, 6);
         g_settings.autostart = GetB(*s, "autostart", false);
         g_settings.startMinimized = GetB(*s, "startMinimized", false);
         g_settings.closeToTray = GetB(*s, "closeToTray", true);

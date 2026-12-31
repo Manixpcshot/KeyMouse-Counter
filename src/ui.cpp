@@ -227,6 +227,7 @@ static void SyncHueShadeFromTarget() {
 }
 
 // ================= theme =================
+static const int kThemeCount = 7; // Dark, Light, Ocean, Violet, Forest, Rose, Sunset
 struct Theme {
     Color bg, bgGlow1, bgGlow2, sidebar, card, cardHighlight, shadow;
     Color border, text, muted, accent, accent2, accentSoft, danger;
@@ -426,14 +427,45 @@ static Theme MakeRose() {
     return d;
 }
 
-// 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose
+static Theme MakeSunset() {
+    Theme d = MakeDark();
+    d.bg            = Color(255, 24, 14, 12);
+    d.bgGlow1       = Color(34, 249, 115, 22);
+    d.bgGlow2       = Color(22, 234, 179, 8);
+    d.sidebar       = Color(255, 30, 18, 15);
+    d.card          = Color(255, 40, 24, 19);
+    d.border        = Color(255, 72, 44, 34);
+    d.text          = Color(255, 254, 244, 234);
+    d.muted         = Color(255, 186, 150, 134);
+    d.accent        = Color(255, 251, 146, 60);
+    d.accent2       = Color(255, 250, 204, 21);
+    d.accentSoft    = Color(46, 251, 146, 60);
+    d.danger        = Color(255, 248, 113, 113);
+    d.cap           = Color(255, 54, 33, 26);
+    d.capLip        = Color(255, 30, 18, 15);
+    d.capBorder     = Color(255, 92, 58, 46);
+    d.hover         = Color(255, 52, 31, 24);
+    d.trackOff      = Color(255, 82, 54, 44);
+    d.kb1           = Color(255, 249, 115, 22);
+    d.kb2           = Color(255, 250, 204, 21);
+    d.ms1           = Color(255, 244, 63, 94);
+    d.ms2           = Color(255, 251, 146, 60);
+    d.wh1           = Color(255, 236, 72, 153);
+    d.wh2           = Color(255, 251, 146, 60);
+    d.dt1           = Color(255, 250, 204, 21);
+    d.dt2           = Color(255, 245, 158, 11);
+    d.green         = Color(255, 163, 230, 53);
+    return d;
+}
+
+// 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose 6=Sunset
 static const Theme* Palettes() {
-    static Theme p[6] = {MakeDark(), MakeLight(), MakeOcean(), MakeViolet(),
-                         MakeForest(), MakeRose()};
+    static Theme p[kThemeCount] = {MakeDark(), MakeLight(), MakeOcean(), MakeViolet(),
+                                   MakeForest(), MakeRose(), MakeSunset()};
     return p;
 }
 static const Theme& Palette(int i) {
-    if (i < 0 || i > 5) i = 0;
+    if (i < 0 || i >= kThemeCount) i = 0;
     return Palettes()[i];
 }
 
@@ -480,7 +512,7 @@ static void UpdateTheme() {
 
 // switch the palette with a smooth cross-fade (persisted)
 static void SetTheme(int idx) {
-    if (idx < 0 || idx > 5) return;
+    if (idx < 0 || idx >= kThemeCount) return;
     if (idx == g_settings.theme) return;
     g_thFrom = T;          // fade from whatever is on screen right now
     g_thTo = Palette(idx);
@@ -2563,7 +2595,7 @@ static void DrawSettings(Graphics* g, const RectF& area) {
 
     struct Row { const wchar_t* t; const wchar_t* d; int id; };
     Row rows[] = {
-        {L"Theme", L"Dark, light and four color accents", 0},
+        {L"Theme", L"Dark, light and five color accents", 0},
         {L"Start with Windows", L"Launch automatically when you sign in", H_TOG_AUTO},
         {L"Start minimized", L"Start silently in the system tray", H_TOG_STARTMIN},
         {L"Close to tray", L"Closing the window keeps counting in the background", H_TOG_CLOSETRAY},
@@ -2581,15 +2613,15 @@ static void DrawSettings(Graphics* g, const RectF& area) {
         if (g_rowHover[i] > 0.01f) FillRound(g, row, 12, WithAlpha(T.hover, (BYTE)(190 * g_rowHover[i])));
 
         if (i == 0) {
-            // theme swatch picker (6 palettes)
+            // theme swatch picker (kThemeCount palettes)
             const REAL d = 26, gap = 10;
-            REAL total = 6 * d + 5 * gap;
+            REAL total = kThemeCount * d + (kThemeCount - 1) * gap;
             REAL sx = row.X + row.Width - 14 - total;
             REAL sy = row.Y + (row.Height - d) * 0.5f;
             REAL tw = sx - row.X - 28;
             DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, tw, 22), 0, true);
             DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, tw, 20), 0, true);
-            for (int s = 0; s < 6; s++) {
+            for (int s = 0; s < kThemeCount; s++) {
                 RectF sw(sx + s * (d + gap), sy, d, d);
                 const Theme& p = Palette(s);
                 if (g_settings.theme == s) {
@@ -2848,7 +2880,7 @@ void UiMouseDown(POINT pt) {
                 InvalidateRect(g_hwnd, nullptr, FALSE);
                 return;
             }
-            if (id >= H_THEME_SW_BASE && id < H_THEME_SW_BASE + 6) {
+            if (id >= H_THEME_SW_BASE && id < H_THEME_SW_BASE + kThemeCount) {
                 SetTheme(id - H_THEME_SW_BASE);
                 InvalidateRect(g_hwnd, nullptr, FALSE);
                 return;
@@ -2875,7 +2907,7 @@ void UiMouseDown(POINT pt) {
                     SaveAll();
                     break;
                 case H_THEME:
-                    SetTheme((g_settings.theme + 1) % 6); break;
+                    SetTheme((g_settings.theme + 1) % kThemeCount); break;
                 case H_MIN:
                     ShowWindow(g_hwnd, SW_HIDE); break;
                 case H_CLOSE:

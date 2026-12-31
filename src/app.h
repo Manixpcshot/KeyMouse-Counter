@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // current app version (keep in sync with the GitHub release tag)
-#define KMC_VERSION L"1.11"
+#define KMC_VERSION L"1.12"
 
 // updater messages handled by the main window (WM_APP+2 .. WM_APP+7)
 #define WM_UPDATE_NOTIFY   (WM_APP + 2) // wparam=1 when the check was manual
@@ -47,7 +47,7 @@ bool UpdateDialogIsDownloading();          // progress state visible (waiting fo
 
 // ---------------- settings & stats ----------------
 struct Settings {
-    int theme = 0; // 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose
+    int theme = 0; // 0=Dark 1=Light 2=Ocean 3=Violet 4=Forest 5=Rose 6=Sunset
     bool autostart = false;
     bool startMinimized = false;
     bool closeToTray = true;
