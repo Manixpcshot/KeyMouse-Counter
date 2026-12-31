@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.11)"
+        description: "Release tag (e.g. v1.12)"
         required: false
-        default: "v1.11"
+        default: "v1.12"
 
 permissions:
   contents: write
@@ -47,9 +47,14 @@ jobs:
           NOTES: |
             # KeyMouse Counter ${{ inputs.tag || github.ref_name }}
 
-            نسخه‌ای با آپدیت هوشمند، ایده‌های تازه و صیقل طراحی — علاوه بر تمام امکانات قبلی (دیالوگ مدرن آپدیت، فونت Vazirmatn، انیمیشن‌ها، هدف روزانه، خروجی CSV، پنل موس شناور، تاریخچه، اجرای لینوکس با Wine و ...):
+            نسخه ۱.۱۲ با تم جدید Sunset — و همه امکانات نسخه ۱.۱۱ (آپدیت هوشمند، ایده‌های تازه و صیقل طراحی) — علاوه بر تمام امکانات قبلی (دیالوگ مدرن آپدیت، فونت Vazirmatn، انیمیشن‌ها، هدف روزانه، خروجی CSV، پنل موس شناور، تاریخچه، اجرای لینوکس با Wine و ...):
 
             ## ✨ چه چیزی جدید است
+
+            - **تم جدید Sunset (v1.12)**
+              - تم گرم و تیرهٔ غروب با لهجهٔ نارنجی/کهربایی — هفتمین تم برنامه
+              - از ردیف `Theme` در Settings (ردیف نقطه‌ای جدید) یا دکمهٔ تم نوار عنوان انتخاب می‌شود
+              - تغییر تم با انیمیشن نرم و ذخیره در تنظیمات
 
             - **آپدیت هوشمند (Smart Updates)**
               - دانلود بی‌صدا در پس‌زمینه به‌محض پیدا شدن نسخه جدید — دیگر منتظر دکمه دانلود نمی‌مانید
@@ -78,7 +83,7 @@ jobs:
             gh release upload "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh --clobber
           else
             gh release create "$TAG" KeyMouseCounter.exe linux/KeyMouseCounter.sh \
-              --title "$TAG — Smart Updates & Refined UI" \
-              --notes "$NOTES" --target main
+              --title "$TAG — Sunset Theme" \
+              --notes "$NOTES" --target "$GITHUB_SHA"
           fi
           gh release view "$TAG"
