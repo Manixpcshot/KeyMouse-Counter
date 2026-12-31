@@ -228,6 +228,11 @@ static void SyncHueShadeFromTarget() {
 
 // ================= theme =================
 static const int kThemeCount = 7; // Dark, Light, Ocean, Violet, Forest, Rose, Sunset
+static const wchar_t* ThemeName(int i) {
+    static const wchar_t* names[kThemeCount] = {
+        L"Dark", L"Light", L"Ocean", L"Violet", L"Forest", L"Rose", L"Sunset"};
+    return (i >= 0 && i < kThemeCount) ? names[i] : names[0];
+}
 struct Theme {
     Color bg, bgGlow1, bgGlow2, sidebar, card, cardHighlight, shadow;
     Color border, text, muted, accent, accent2, accentSoft, danger;
@@ -2620,7 +2625,10 @@ static void DrawSettings(Graphics* g, const RectF& area) {
             REAL sy = row.Y + (row.Height - d) * 0.5f;
             REAL tw = sx - row.X - 28;
             DrawTextC(g, rows[i].t, fNav, T.text, RectF(row.X + 14, row.Y + 10, tw, 22), 0, true);
-            DrawTextC(g, rows[i].d, fSub, T.muted, RectF(row.X + 14, row.Y + 35, tw, 20), 0, true);
+            // subtitle names the active theme so the swatches are self-explanatory
+            std::wstring themeDesc = std::wstring(L"Current: ") + ThemeName(g_settings.theme) +
+                                     L" — tap a color to switch";
+            DrawTextC(g, themeDesc, fSub, T.muted, RectF(row.X + 14, row.Y + 35, tw, 20), 0, true);
             for (int s = 0; s < kThemeCount; s++) {
                 RectF sw(sx + s * (d + gap), sy, d, d);
                 const Theme& p = Palette(s);

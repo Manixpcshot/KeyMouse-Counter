@@ -236,23 +236,32 @@ static void RunOneCheck(bool manual) {
 }
 
 static DWORD WINAPI CheckThread(LPVOID param) {
-    const bool manual = (param != nullptr);
-    if (InterlockedCompareExchange(&g_checkRunning, 1, 0) != 0) return 0;
-
-    if (!manual) Sleep(5000); // never slow down startup
-    RunOneCheck(manual);
-    InterlockedExchange(&g_checkRunning, 0);
-
-    if (manual) return 0; // one-shot
-
-    // auto mode: re-check periodically while the app runs; pausing via the
-    // Settings toggle simply skips the checks (hourly sleep keeps it cheap)
-    for (;;) {
-        Sleep(60 * 60 * 1000);
-        if (!g_settings.updateAuto) continue;
-        if (InterlockedCompareExchange(&g_checkRunning, 1, 0) != 0) continue;
-        RunOneCheck(false);
+    if (param != nullptr) {
+        // manual check: if a background check is running, wait for it (up to
+        // 30 s) instead of silently dropping the user's click
+        bool got = false;
+        for (int i = 0; i < 150 && !got; i++) {
+            if (InterlockedCompareExchange(&g_checkRunning, 1, 0) == 0) got = true;
+            else Sleep(200);
+        }
+        if (!got) {
+            if (g_hwnd) PostMessageW(g_hwnd, WM_UPDATE_FAILED, 1, 0);
+            return 0;
+        }
+        RunOneCheck(true);
         InterlockedExchange(&g_checkRunning, 0);
+        return 0; // one-shot
+    }
+
+    // background loop: runs for the whole session (so turning Auto update on
+    // later works without a restart); it does nothing while the toggle is off
+    Sleep(5000); // never slow down startup
+    for (;;) {
+        if (g_settings.updateAuto && InterlockedCompareExchange(&g_checkRunning, 1, 0) == 0) {
+            RunOneCheck(false);
+            InterlockedExchange(&g_checkRunning, 0);
+        }
+        Sleep(60 * 60 * 1000); // hourly
     }
     return 0;
 }
@@ -353,7 +362,6 @@ bool UpdaterStartSwap() {
 const std::string& UpdaterPendingTag() { return g_pendingTag; }
 
 void UpdaterStart() {
-    if (!g_settings.updateAuto) return;
     CreateThread(nullptr, 0, CheckThread, nullptr, 0, nullptr); // auto loop
 }
 
@@ -450,7 +458,7 @@ const wchar_t* UpdaterStatusLine() {
                           : std::wstring(L"Couldn't reach GitHub — will retry automatically");
             break;
         default:
-            buf = g_settings.updateAuto ? L"Auto update on — checks every few hours"
+            buf = g_settings.updateAuto ? L"Auto update on — checks every hour"
                                         : L"Auto update off — use Check for updates";
             break;
     }
